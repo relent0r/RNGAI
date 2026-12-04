@@ -7619,23 +7619,34 @@ LastKnownThread = function(aiBrain)
                 local id=v.EntityId
                 local unitPosition = table.copy(v:GetPosition())
                 local gridXID, gridZID = im:GetIntelGrid(unitPosition)
-                if not gridXID or not gridZID then
-                    --LOG('no grid id returned for a unit position')
-                end
-                if im.MapIntelGrid[gridXID][gridZID] then
-                    if not im.MapIntelGrid[gridXID][gridZID].EnemyUnits then
-                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits = setmetatable({}, WeakValueTable)
-                        im.MapIntelGrid[gridXID][gridZID].EnemyUnitsDanger = 0
+                local targetCell = gridXID and gridZID and im.MapIntelGrid[gridXID] and im.MapIntelGrid[gridXID][gridZID]
+                if targetCell then
+                    if not targetCell.EnemyUnits then
+                        targetCell.EnemyUnits = setmetatable({}, WeakValueTable)
+                        targetCell.EnemyUnitsDanger = 0
                     end
+                    -- Clear stale entry if a tracked unit moved to a different grid cell
+                    if v.LastIntelGrid and (v.LastIntelGrid[1] ~= gridXID or v.LastIntelGrid[2] ~= gridZID) then
+                        local prevCell = im.MapIntelGrid[v.LastIntelGrid[1]] and im.MapIntelGrid[v.LastIntelGrid[1]][v.LastIntelGrid[2]]
+                        if prevCell and prevCell.EnemyUnits then
+                            prevCell.EnemyUnits[id] = nil
+                        end
+                    end
+                    v.LastIntelGrid = {gridXID, gridZID}
                     if not unitCat.UNTARGETABLE then
                         if unitCat.MASSEXTRACTION then
-                            if not im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id] or im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].time > 10 then
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id]={}
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].object=v
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].Position=unitPosition
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].time=time
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].recent=true
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='mex'
+                            if not targetCell.EnemyUnits[id] or targetCell.EnemyUnits[id].time + 10 < time then
+                                targetCell.EnemyUnits[id] = targetCell.EnemyUnits[id] or {}
+                                targetCell.EnemyUnits[id].object = v
+                                targetCell.EnemyUnits[id].Position = unitPosition
+                                targetCell.EnemyUnits[id].time = time
+                                targetCell.EnemyUnits[id].recent = true
+                                targetCell.EnemyUnits[id].type = 'mex'
+                                targetCell.EnemyUnits[id].weaponRange = 0
+                                targetCell.EnemyUnits[id].aaRange = 0
+                                targetCell.EnemyUnits[id].surfaceThreat = 0
+                                targetCell.EnemyUnits[id].aaThreat = 0
+                                targetCell.EnemyUnits[id].subThreat = 0
                             end
                             mexcount = mexcount + 1
                             if not v.zoneid and aiBrain.ZonesInitialized then
@@ -7660,12 +7671,12 @@ LastKnownThread = function(aiBrain)
                                 enemyMexes[v.zoneid].zoneincome = enemyMexes[v.zoneid].zoneincome + GetProductionPerSecondMass(v)
                             end
                         end
-                        if not im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id] or im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].time + 10 < time then
-                            if not im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id] then
-                                im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id]={}
+                        if not targetCell.EnemyUnits[id] or targetCell.EnemyUnits[id].time + 10 < time then
+                            if not targetCell.EnemyUnits[id] then
+                                targetCell.EnemyUnits[id]={}
                                 if unitCat.MOBILE then
                                     if unitCat.COMMAND then
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='acu'
+                                        targetCell.EnemyUnits[id].type='acu'
                                     elseif unitCat.LAND then
                                         if unitCat.ENGINEER and not unitCat.COMMAND then
                                             if v.Army and v.Blueprint.Economy.BuildRate then
@@ -7676,30 +7687,33 @@ LastKnownThread = function(aiBrain)
                                                 end
                                                 enemyBuildStrength[v.Army].EngineerBuildPower = enemyBuildStrength[v.Army].EngineerBuildPower + buildPower
                                             end
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='eng'
+                                            targetCell.EnemyUnits[id].type='eng'
                                         elseif unitCat.EXPERIMENTAL and not unitCat.UNTARGETABLE then
                                             if not aiBrain.EnemyIntel.Experimental[id] then
                                                 aiBrain.EnemyIntel.Experimental[id] = {object = v, position=unitPosition }
                                             end
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='exp'
+                                            targetCell.EnemyUnits[id].type='exp'
                                         elseif unitCat.ANTIAIR then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='aa'
+                                            targetCell.EnemyUnits[id].type='aa'
                                         elseif unitCat.DIRECTFIRE then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='tank'
+                                            targetCell.EnemyUnits[id].type='tank'
                                         elseif unitCat.INDIRECTFIRE and unitCat.ARTILLERY then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='arty'
+                                            targetCell.EnemyUnits[id].type='arty'
                                         elseif unitCat.INDIRECTFIRE and unitCat.SILO then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='silo'
+                                            targetCell.EnemyUnits[id].type='silo'
                                         end
                                     elseif unitCat.AIR then
                                         if unitCat.EXPERIMENTAL then
                                             if not aiBrain.EnemyIntel.Experimental[id] then
                                                 aiBrain.EnemyIntel.Experimental[id] = {object = v, position=unitPosition }
                                             end
+                                            targetCell.EnemyUnits[id].type='exp'
                                         elseif unitCat.BOMBER then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='bomber'
+                                            targetCell.EnemyUnits[id].type='bomber'
                                         elseif unitCat.GROUNDATTACK then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='gunship'
+                                            targetCell.EnemyUnits[id].type='gunship'
+                                        elseif unitCat.ANTIAIR then
+                                            targetCell.EnemyUnits[id].type='fighter'
                                         end
                                     elseif unitCat.NAVAL then
                                         if unitCat.NUKE then
@@ -7711,10 +7725,11 @@ LastKnownThread = function(aiBrain)
                                             if not aiBrain.EnemyIntel.Experimental[id] then
                                                 aiBrain.EnemyIntel.Experimental[id] = {object = v, position=unitPosition }
                                             end
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='exp'
-                                        end
-                                        if unitCat.SILO and unitCat.INDIRECTFIRE then
-                                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='silo'
+                                            targetCell.EnemyUnits[id].type='exp'
+                                        elseif unitCat.SILO and unitCat.INDIRECTFIRE then
+                                            targetCell.EnemyUnits[id].type='silo'
+                                        else
+                                            targetCell.EnemyUnits[id].type='naval'
                                         end
                                     end
                                 elseif unitCat.STRUCTURE then
@@ -7722,23 +7737,27 @@ LastKnownThread = function(aiBrain)
                                         if not aiBrain.EnemyIntel.Experimental[id] then
                                             aiBrain.EnemyIntel.Experimental[id] = {object = v, position=unitPosition }
                                         end
+                                        targetCell.EnemyUnits[id].type='exp'
                                     elseif unitCat.TECH3 and unitCat.ARTILLERY then
                                         if not aiBrain.EnemyIntel.Artillery[id] then
                                             aiBrain.EnemyIntel.Artillery[id] = {object = v, position=unitPosition }
                                         end
+                                        targetCell.EnemyUnits[id].type='arty'
                                     elseif unitCat.RADAR then
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='radar'
+                                        targetCell.EnemyUnits[id].type='radar'
                                     elseif unitCat.DEFENSE and (unitCat.DIRECTFIRE or unitCat.INDIRECTFIRE) then
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='defense'
-                                        if im.MapIntelGrid[gridXID][gridZID].LandZoneID then
-                                            local landZoneID = im.MapIntelGrid[gridXID][gridZID].LandZoneID
+                                        targetCell.EnemyUnits[id].type='defense'
+                                        if targetCell.LandZoneID then
+                                            local landZoneID = targetCell.LandZoneID
                                             if not enemyZoneThreats[landZoneID] then
                                                 enemyZoneThreats[landZoneID] = 0
                                             end
                                             enemyZoneThreats[landZoneID] = enemyZoneThreats[landZoneID] + unitDef.SurfaceThreatLevel
                                         end
+                                    elseif unitCat.DEFENSE and unitCat.ANTIAIR then
+                                        targetCell.EnemyUnits[id].type='defense_aa'
                                     elseif unitCat.TACTICALMISSILEPLATFORM then
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='tml'
+                                        targetCell.EnemyUnits[id].type='tml'
                                         if not aiBrain.EnemyIntel.TML[id] then
                                             local angle = RUtils.GetAngleToPosition(aiBrain.BuilderManagers['MAIN'].Position, unitPosition)
                                             aiBrain.EnemyIntel.TML[id] = {object = v, position=unitPosition, validated=false, range=v.Blueprint.Weapon[1].MaxRadius }
@@ -7746,12 +7765,12 @@ LastKnownThread = function(aiBrain)
                                             aiBrain.BasePerimeterMonitor['MAIN'].RecentTMLAngle = angle
                                         end
                                     elseif unitCat.TECH3 and unitCat.ANTIMISSILE and unitCat.SILO then
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='smd'
+                                        targetCell.EnemyUnits[id].type='smd'
                                         if not aiBrain.EnemyIntel.SMD[id] then
                                             aiBrain.EnemyIntel.SMD[id] = {object = v, Position=unitPosition, Detected=time }
                                         end
                                     elseif unitCat.TECH3 and unitCat.NUKE and unitCat.SILO then
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type='sml'
+                                        targetCell.EnemyUnits[id].type='sml'
                                         if not aiBrain.EnemyIntel.SML[id] then
                                             aiBrain.EnemyIntel.SML[id] = {object = v, Position=unitPosition, Detected=time }
                                         end
@@ -7786,15 +7805,32 @@ LastKnownThread = function(aiBrain)
                                         end
                                     elseif unitCat.WALL then
                                         currentWallCount = currentWallCount + 1
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id] = im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id] or {}
-                                        im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].type = 'wall'
+                                        targetCell.EnemyUnits[id] = targetCell.EnemyUnits[id] or {}
+                                        targetCell.EnemyUnits[id].type = 'wall'
                                     end
                                 end
                             end
-                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].object=v
-                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].Position=unitPosition
-                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].time=time
-                            im.MapIntelGrid[gridXID][gridZID].EnemyUnits[id].recent=true
+                            local entry = targetCell.EnemyUnits[id]
+                            entry.object = v
+                            entry.Position = unitPosition
+                            entry.time = time
+                            entry.recent = true
+                            if not v['rngdata'] then
+                                v['rngdata'] = {}
+                            end
+                            local maxRange = StateUtils.GetUnitMaxWeaponRange(v) or 0
+                            local surfaceThreat = (unitDef and unitDef.SurfaceThreatLevel) or 0
+                            local aaThreat = (unitDef and unitDef.AirThreatLevel) or 0
+                            local subThreat = (unitDef and unitDef.SubThreatLevel) or 0
+                            entry.weaponRange = maxRange
+                            entry.surfaceThreat = surfaceThreat
+                            entry.aaThreat = aaThreat
+                            entry.subThreat = subThreat
+                            if aaThreat > 0 then
+                                entry.aaRange = StateUtils.GetUnitMaxWeaponRange(v, 'Anti Air') or maxRange
+                            else
+                                entry.aaRange = 0
+                            end
                             if unitCat.TECH3 and unitCat.ANTIMISSILE and unitCat.SILO then
                                 if aiBrain.EnemyIntel.SMD[id] and not aiBrain.EnemyIntel.SMD[id].object.Dead and not aiBrain.EnemyIntel.SMD[id].Completed then
                                     --LOG('Fraction Complete on SMD '..repr(aiBrain.EnemyIntel.SMD[id].object:GetFractionComplete()))

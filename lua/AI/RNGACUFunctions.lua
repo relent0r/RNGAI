@@ -936,6 +936,43 @@ GetStartingReclaim = function(aiBrain)
     end
 end
 
+function GetNearbyACUSupportAntiAirThreat(aiBrain, cdr)
+    local supportPlatoon = aiBrain:GetPlatoonUniquelyNamed('ACUSupportPlatoon')
+    if not supportPlatoon or IsDestroyed(supportPlatoon) then
+        return 0
+    end
+    local supportPosition = GetPlatoonPosition(supportPlatoon)
+    if not supportPosition or VDist3Sq(supportPosition, cdr.Position) > 3600 then
+        return 0
+    end
+    return supportPlatoon.CurrentPlatoonThreatAntiAir or 0
+end
+
+function GetACUAirRetreatAssessment(aiBrain, cdr)
+    local nearbySupportAntiAir = GetNearbyACUSupportAntiAirThreat(aiBrain, cdr)
+    local totalEnemyAirThreat = (cdr.CurrentEnemyAirThreat or 0) + (cdr.CurrentEnemyAirInnerThreat or 0)
+    local localAirDefense = (cdr.CurrentFriendlyAntiAirInnerThreat or 0) + nearbySupportAntiAir
+    local enemyAirSnipeThreat = aiBrain.IntelManager.StrategyFlags.EnemyAirSnipeThreat
+    local enemyHasT3Air = (aiBrain.EnemyIntel.AirPhase or 1) >= 3
+    local globalFriendlyAntiAir = (aiBrain.BrainIntel.SelfThreat.AntiAirNow or 0) + nearbySupportAntiAir
+    local globalEnemyAntiAir = aiBrain.EnemyIntel.EnemyThreatCurrent.AntiAir or 0
+    local airThreatDetected = enemyAirSnipeThreat or totalEnemyAirThreat > 25
+    local shouldEnterRetreat = airThreatDetected and (
+        enemyHasT3Air
+        or enemyAirSnipeThreat and globalFriendlyAntiAir < globalEnemyAntiAir
+        or totalEnemyAirThreat > 25 and localAirDefense < 20
+    )
+    -- Use a lower continuation threshold to prevent retreat decisions from oscillating.
+    local localAirThreatUncovered = totalEnemyAirThreat > 6 and totalEnemyAirThreat > localAirDefense
+    local strategicAirThreatUncovered = enemyAirSnipeThreat and (
+        enemyHasT3Air or globalFriendlyAntiAir < globalEnemyAntiAir
+    )
+    local t3AirThreatNearby = enemyHasT3Air and totalEnemyAirThreat > 25
+    local shouldMaintainRetreat = localAirThreatUncovered or cdr.Health < 4000
+        or strategicAirThreatUncovered or t3AirThreatNearby
+    return shouldEnterRetreat, shouldMaintainRetreat
+end
+
 function CDRCallPlatoon(cdr, surfaceThreatRequired, antiAirThreatRequired)
     -- A way of maintaining an up to date health check
     local aiBrain = cdr:GetAIBrain()

@@ -2,6 +2,7 @@ local CanBuildStructureAt = moho.aibrain_methods.CanBuildStructureAt
 local LastGetMassMarkerRNG = 0
 local LastCheckMassMarkerRNG = {}
 local MassMarkerRNG = {}
+local MassMarkerDistanceCache = {}
 local NavUtils = import('/lua/sim/NavUtils.lua')
 local LastMassBOOLRNG = false
 local MAP = import('/mods/RNGAI/lua/FlowAI/framework/mapping/Mapping.lua').GetMap()
@@ -54,61 +55,90 @@ end
 function CanBuildOnMassDistanceRNG(aiBrain, locationType, minDistance, maxDistance, threatMin, threatMax, threatRings, threatType, maxNum )
     local playableArea = import('/mods/RNGAI/lua/FlowAI/framework/mapping/Mapping.lua').GetPlayableAreaRNG()
     local gameTime = GetGameTimeSeconds()
-    if LastGetMassMarkerRNG < gameTime then
-        LastGetMassMarkerRNG = gameTime+5
-        local engineerManager = aiBrain.BuilderManagers[locationType].EngineerManager
-        if not engineerManager then
-            --WARN('*AI WARNING: CanBuildOnMass: Invalid location - ' .. locationType)
-            return false
-        end
-        local position = engineerManager.Location
-        local amphibLabel = aiBrain.BuilderManagers[locationType].AmphibLabel
-        local adaptiveResourceMarkers = GetMarkersRNG()
-        local noTransportsAvailable
-        if locationType ~= 'FLOATING' then
-            noTransportsAvailable = not aiBrain.TransportPool or aiBrain.TransportPool and aiBrain.TransportPressure and aiBrain.TransportPressure.PressureLevel > 2
-        end
-        MassMarkerRNG = {}
-        for _, v in adaptiveResourceMarkers do
-            if v.type == 'Mass' then
-                if noTransportsAvailable and amphibLabel ~= v.AmphibLabel then
-                    continue 
-                end
-                    if v.position[1] > playableArea[1] and v.position[1] < playableArea[3] and v.position[3] > playableArea[2] and v.position[3] < playableArea[4] then
-                    table.insert(MassMarkerRNG, {Position = v.position, Distance = VDist3Sq( v.position, position ) })
-                end
-            end
-        end
-        table.sort(MassMarkerRNG, function(a,b) return a.Distance < b.Distance end)
+    local builderManager = aiBrain.BuilderManagers[locationType]
+    local engineerManager = builderManager and builderManager.EngineerManager
+    if not engineerManager then
+        --WARN('*AI WARNING: CanBuildOnMass: Invalid location - ' .. locationType)
+        return false
     end
-    if not LastCheckMassMarkerRNG[maxDistance] or LastCheckMassMarkerRNG[maxDistance] < gameTime then
-        LastCheckMassMarkerRNG[maxDistance] = gameTime
-        local threatCheck = false
-        if threatMin and threatMax and threatRings then
-            threatCheck = true
+
+    local position = engineerManager.Location
+    local amphibLabel = builderManager.AmphibLabel
+    local brainCache = MassMarkerDistanceCache[aiBrain]
+    if not brainCache then
+        brainCache = {}
+        MassMarkerDistanceCache[aiBrain] = brainCache
+    end
+
+    local markerCache = brainCache[locationType]
+    if not markerCache
+        or markerCache.ExpiresAt < gameTime
+        or markerCache.Position[1] ~= position[1]
+        or markerCache.Position[3] ~= position[3] then
+        markerCache = {
+            ExpiresAt = gameTime + 5,
+            Position = { position[1], position[3] },
+            Markers = {},
+            Results = {},
+        }
+        for _, marker in GetMarkersRNG() do
+            if marker.type == 'Mass'
+                and marker.position[1] > playableArea[1]
+                and marker.position[1] < playableArea[3]
+                and marker.position[3] > playableArea[2]
+                and marker.position[3] < playableArea[4] then
+                local distance = VDist2Sq(marker.position[1], marker.position[3], position[1], position[3])
+                table.insert(markerCache.Markers, { Marker = marker, Distance = distance })
+            end
         end
-        LastMassBOOLRNG = false
-        for _, v in MassMarkerRNG do
-            if v.Distance < minDistance * minDistance then
-                continue
-            elseif v.Distance > maxDistance * maxDistance then
-                break
-            end
-            --RNGLOG(_..'Checking marker with max maxDistance ['..maxDistance..'] minDistance ['..minDistance..'] . Actual marker has distance: ('..(v.Distance)..').')
-            if CanBuildStructureAt(aiBrain, 'ueb1103', v.Position) then
-                if threatCheck then
-                    local threat = aiBrain:GetThreatAtPosition(v.Position, threatRings, true, threatType or 'Overall')
-                    if threat <= threatMin or threat >= threatMax then
-                        continue
-                    end
+        table.sort(markerCache.Markers, function(a, b) return a.Distance < b.Distance end)
+        brainCache[locationType] = markerCache
+    end
+
+    local noTransportsAvailable
+    if locationType ~= 'FLOATING' then
+        noTransportsAvailable = not aiBrain.TransportPool or aiBrain.TransportPool and aiBrain.TransportPressure and aiBrain.TransportPressure.PressureLevel > 2
+    end
+    local resultKey = table.concat({
+        tostring(minDistance),
+        tostring(maxDistance),
+        tostring(threatMin),
+        tostring(threatMax),
+        tostring(threatRings),
+        tostring(threatType),
+        tostring(amphibLabel),
+        tostring(noTransportsAvailable),
+    }, '|')
+    local cachedResult = markerCache.Results[resultKey]
+    if cachedResult and cachedResult.CheckedAt == gameTime then
+        return cachedResult.Result
+    end
+
+    local threatCheck = threatMin and threatMax and threatRings
+    for _, entry in markerCache.Markers do
+        if entry.Distance < minDistance * minDistance then
+            continue
+        elseif entry.Distance > maxDistance * maxDistance then
+            break
+        end
+
+        local marker = entry.Marker
+        if noTransportsAvailable and amphibLabel ~= marker.AmphibLabel then
+            continue
+        end
+        if not marker.reservedBy and CanBuildStructureAt(aiBrain, 'ueb1103', marker.position) then
+            if threatCheck then
+                local threat = aiBrain:GetThreatAtPosition(marker.position, threatRings, true, threatType or 'Overall')
+                if threat <= threatMin or threat >= threatMax then
+                    continue
                 end
-                --RNGLOG('Returning MassMarkerDistance True')
-                LastMassBOOLRNG = true
-                break
             end
+            markerCache.Results[resultKey] = { CheckedAt = gameTime, Result = true }
+            return true
         end
     end
-    return LastMassBOOLRNG
+    markerCache.Results[resultKey] = { CheckedAt = gameTime, Result = false }
+    return false
 end
 
 function CanBuildMassInZoneEdgeRNG(aiBrain, locationType, falseBool)

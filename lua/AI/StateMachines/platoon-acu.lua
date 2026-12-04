@@ -7,6 +7,7 @@ local AIAttackUtils = import('/lua/AI/aiattackutilities.lua')
 local RUtils = import('/mods/RNGAI/lua/AI/RNGUtilities.lua')
 local ACUFunc = import('/mods/RNGAI/lua/AI/RNGACUFunctions.lua')
 local StateUtils = import('/mods/RNGAI/lua/AI/StateMachineUtilities.lua')
+local IsAnyEngineerBuilding = moho.aibrain_methods.IsAnyEngineerBuilding
 local GetNumUnitsAroundPoint = moho.aibrain_methods.GetNumUnitsAroundPoint
 local GetUnitsAroundPoint = moho.aibrain_methods.GetUnitsAroundPoint
 local CanBuildStructureAt = moho.aibrain_methods.CanBuildStructureAt
@@ -418,20 +419,19 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 self:ChangeState(self.Retreating)
                 return
             end
-            if brain.IntelManager.StrategyFlags.EnemyAirSnipeThreat or ((cdr.CurrentEnemyAirThreat + cdr.CurrentEnemyAirInnerThreat) > 25 and cdr.CurrentFriendlyAntiAirInnerThreat < 20) then
-                if brain.BrainIntel.SelfThreat.AntiAirNow < brain.EnemyIntel.EnemyThreatCurrent.AntiAir then
-                    if not cdr['rngdata'] then
-                        cdr['rngdata'] = {}
-                    end
-                    cdr['rngdata'].EnemyAirPresent = true
-                    if not cdr.AtHoldPosition then
-                        self:LogDebug(string.format('Retreating due to enemy air snipe possibility'))
-                        --LOG('ACU : We are going to retreat due to air snipe possibility')
-                        self:ChangeState(self.Retreating)
-                        return
-                    end
+            local shouldRetreatForAir = ACUFunc.GetACUAirRetreatAssessment(brain, cdr)
+            if shouldRetreatForAir then
+                if not cdr['rngdata'] then
+                    cdr['rngdata'] = {}
                 end
-            elseif cdr['rngdata'].EnemyAirPresent then
+                cdr['rngdata'].EnemyAirPresent = true
+                if not cdr.AtHoldPosition then
+                    self:LogDebug(string.format('Retreating due to enemy air snipe possibility'))
+                    --LOG('ACU : We are going to retreat due to air snipe possibility')
+                    self:ChangeState(self.Retreating)
+                    return
+                end
+            elseif cdr['rngdata'] and cdr['rngdata'].EnemyAirPresent then
                 cdr['rngdata'].EnemyAirPresent = false
             end
             local priorityUpgradeRequired = cdr.GunUpgradeRequired or cdr.GunAeonUpgradeRequired or cdr.HighThreatUpgradeRequired
@@ -2542,10 +2542,8 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 brain.BrainIntel.SuicideModeTarget = nil
             end
             if cdr['rngdata'].EnemyAirPresent and not cdr.AtHoldPosition then
-                local totalAirThreat = (cdr.CurrentEnemyAirThreat or 0) + (cdr.CurrentEnemyAirInnerThreat or 0)
-                local airDefenseCover = cdr.CurrentFriendlyAntiAirInnerThreat or 0
-                local snipeThreat = brain.IntelManager.StrategyFlags.EnemyAirSnipeThreat
-                if (totalAirThreat > 6 and totalAirThreat > airDefenseCover) or cdr.Health < 4000 or snipeThreat then
+                local _, shouldMaintainAirRetreat = ACUFunc.GetACUAirRetreatAssessment(brain, cdr)
+                if shouldMaintainAirRetreat then
                     local retreatKey
                     local acuHoldPosition
                     cdr.Retreat = true
@@ -2570,6 +2568,8 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                         self:ChangeState(self.DecideWhatToDo)
                         return
                     end
+                else
+                    cdr['rngdata'].EnemyAirPresent = false
                 end
             end
             local baseRetreat = (distanceToHome > (cdr.MaxBaseRange * cdr.MaxBaseRange)) or forceMainRetreat
@@ -3792,7 +3792,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     end
                 end
             end
-            if not hydroPresent and closeMarkers > 3 then
+            if not hydroPresent and closeMarkers > 3 and (not IsAnyEngineerBuilding(aiBrain, categories.STRUCTURE * categories.FACTORY)) then
                 local factoryType = 'T1LandFactory'
                 local currenEnemy = aiBrain:GetCurrentEnemy()
                 if currenEnemy then
@@ -3957,20 +3957,37 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                         coroutine.yield(10)
                     end
                     if ((closeMarkers + distantMarkers > 2) or (closeMarkers + distantMarkers > 1 and GetEconomyStored(aiBrain, 'MASS') > 120)) and eng.UnitBeingAssist:GetFractionComplete() == 1 then
-                        if aiBrain.MapSize >=20 or aiBrain.BrainIntel.PlayerRole.AirPlayer then
-                            buildLocation, whatToBuild, borderWarning = RUtils.GetBuildLocationRNG(aiBrain, buildingTmpl, baseTmplDefault['BaseTemplates'][factionIndex], 'T1AirFactory', eng, true, categories.HYDROCARBON, 15, true)
-                            if borderWarning and buildLocation and whatToBuild then
-                                airFactoryBuilt = true
-                                IssueBuildMobile({eng}, {buildLocation[1],GetTerrainHeight(buildLocation[1], buildLocation[2]),buildLocation[2]}, whatToBuild, {})
-                                borderWarning = false
-                            elseif buildLocation and whatToBuild then
-                                airFactoryBuilt = true
-                                aiBrain:BuildStructure(eng, whatToBuild, buildLocation, false)
-                            else
-                                WARN('No buildLocation or whatToBuild during ACU initialization')
+                        if (aiBrain.MapSize >=20 or aiBrain.BrainIntel.PlayerRole.AirPlayer) then
+                            if not IsAnyEngineerBuilding(aiBrain, categories.STRUCTURE * categories.FACTORY * categories.AIR) then
+                                buildLocation, whatToBuild, borderWarning = RUtils.GetBuildLocationRNG(aiBrain, buildingTmpl, baseTmplDefault['BaseTemplates'][factionIndex], 'T1AirFactory', eng, true, categories.HYDROCARBON, 15, true)
+                                if borderWarning and buildLocation and whatToBuild then
+                                    airFactoryBuilt = true
+                                    IssueBuildMobile({eng}, {buildLocation[1],GetTerrainHeight(buildLocation[1], buildLocation[2]),buildLocation[2]}, whatToBuild, {})
+                                    borderWarning = false
+                                elseif buildLocation and whatToBuild then
+                                    airFactoryBuilt = true
+                                    aiBrain:BuildStructure(eng, whatToBuild, buildLocation, false)
+                                else
+                                    WARN('No buildLocation or whatToBuild during ACU initialization')
+                                end
+                                if buildLocation then
+                                    local failureCount = 0
+                                    while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
+                                        if failureCount < 10 and GetEconomyStored(aiBrain, 'MASS') < 4 and GetEconomyTrend(aiBrain, 'MASS') <= 0 then
+                                            failureCount = failureCount + 1
+                                            if not eng:IsPaused() then
+                                                eng:SetPaused( true )
+                                                coroutine.yield(7)
+                                            end
+                                        elseif eng:IsPaused() then
+                                            eng:SetPaused( false )
+                                        end
+                                        coroutine.yield(5)
+                                    end
+                                end
                             end
                             --aiBrain:BuildStructure(eng, whatToBuild, buildLocation, false)
-                        else
+                        elseif not IsAnyEngineerBuilding(aiBrain, categories.STRUCTURE * categories.FACTORY * categories.LAND) then
                             buildLocation, whatToBuild, borderWarning = RUtils.GetBuildLocationRNG(aiBrain, buildingTmpl, baseTmplDefault['BaseTemplates'][factionIndex], 'T1LandFactory', eng, true, categories.HYDROCARBON, 15, true)
                             if borderWarning and buildLocation and whatToBuild then
                                 IssueBuildMobile({eng}, {buildLocation[1],GetTerrainHeight(buildLocation[1], buildLocation[2]),buildLocation[2]}, whatToBuild, {})
@@ -3980,18 +3997,20 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                             else
                                 WARN('No buildLocation or whatToBuild during ACU initialization')
                             end
-                            local failureCount = 0
-                            while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
-                                if failureCount < 10 and GetEconomyStored(aiBrain, 'MASS') < 4 and GetEconomyTrend(aiBrain, 'MASS') <= 0 then
-                                    failureCount = failureCount + 1
-                                    if not eng:IsPaused() then
-                                        eng:SetPaused( true )
-                                        coroutine.yield(7)
+                            if buildLocation then
+                                local failureCount = 0
+                                while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
+                                    if failureCount < 10 and GetEconomyStored(aiBrain, 'MASS') < 4 and GetEconomyTrend(aiBrain, 'MASS') <= 0 then
+                                        failureCount = failureCount + 1
+                                        if not eng:IsPaused() then
+                                            eng:SetPaused( true )
+                                            coroutine.yield(7)
+                                        end
+                                    elseif eng:IsPaused() then
+                                        eng:SetPaused( false )
                                     end
-                                elseif eng:IsPaused() then
-                                    eng:SetPaused( false )
+                                    coroutine.yield(5)
                                 end
-                                coroutine.yield(5)
                             end
                             if eng.Dead then return end
                             if not aiBrain:IsAnyEngineerBuilding(categories.FACTORY * categories.AIR) and aiBrain:GetCurrentUnits(categories.FACTORY * categories.AIR) < 1 then
@@ -4007,6 +4026,21 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                                         aiBrain:BuildStructure(eng, whatToBuild, buildLocation, false)
                                     else
                                         WARN('No buildLocation or whatToBuild during ACU initialization')
+                                    end
+                                    if buildLocation then
+                                        local failureCount = 0
+                                        while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
+                                            if failureCount < 10 and GetEconomyStored(aiBrain, 'MASS') < 4 and GetEconomyTrend(aiBrain, 'MASS') <= 0 then
+                                                failureCount = failureCount + 1
+                                                if not eng:IsPaused() then
+                                                    eng:SetPaused( true )
+                                                    coroutine.yield(7)
+                                                end
+                                            elseif eng:IsPaused() then
+                                                eng:SetPaused( false )
+                                            end
+                                            coroutine.yield(5)
+                                        end
                                     end
                                     --aiBrain:BuildStructure(eng, whatToBuild, buildLocation, false)
                                 end
@@ -4062,19 +4096,6 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                                     end
                                 end
                             end
-                        end
-                        local failureCount = 0
-                        while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
-                            if failureCount < 10 and GetEconomyStored(aiBrain, 'MASS') < 4 and GetEconomyTrend(aiBrain, 'MASS') <= 0 then
-                                failureCount = failureCount + 1
-                                if not eng:IsPaused() then
-                                    eng:SetPaused( true )
-                                    coroutine.yield(7)
-                                end
-                            elseif eng:IsPaused() then
-                                eng:SetPaused( false )
-                            end
-                            coroutine.yield(5)
                         end
                     else
                         --RNGLOG('CommanderInitializeAIRNG : closeMarkers 2 or less or UnitBeingAssist is not complete')
@@ -4151,25 +4172,27 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                                 WARN('No buildLocation or whatToBuild during ACU initialization')
                             end
                         end
-                        local failureCount = 0
-                        while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
-                            if GetEconomyStored(aiBrain, 'MASS') == 0 then
-                                if not eng:IsPaused() then
-                                    failureCount = failureCount + 1
-                                    eng:SetPaused( true )
-                                    coroutine.yield(7)
-                                end
-                            elseif eng:IsPaused() then
-                                eng:SetPaused( false )
-                            end
-                            if failureCount > 8 then
-                                IssueClearCommands({eng})
-                                if not eng.Dead and eng:IsPaused() then
+                        if buildLocation then
+                            local failureCount = 0
+                            while not eng.Dead and eng:IsUnitState('Building') or 0<RNGGETN(eng:GetCommandQueue()) do
+                                if GetEconomyStored(aiBrain, 'MASS') == 0 then
+                                    if not eng:IsPaused() then
+                                        failureCount = failureCount + 1
+                                        eng:SetPaused( true )
+                                        coroutine.yield(7)
+                                    end
+                                elseif eng:IsPaused() then
                                     eng:SetPaused( false )
                                 end
-                                break
+                                if failureCount > 8 then
+                                    IssueClearCommands({eng})
+                                    if not eng.Dead and eng:IsPaused() then
+                                        eng:SetPaused( false )
+                                    end
+                                    break
+                                end
+                                coroutine.yield(5)
                             end
-                            coroutine.yield(5)
                         end
                         if eng.Dead then return end
                     end

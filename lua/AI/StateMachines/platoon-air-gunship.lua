@@ -47,6 +47,8 @@ AIPlatoonGunshipBehavior = Class(AIPlatoonRNG) {
             end
             self.EnemyRadius = 45
             self.Home = aiBrain.BuilderManagers[self.LocationType].Position
+            self.CurrentPlatoonThreatAntiAir = self:CalculatePlatoonThreat('Air', categories.ALLUNITS)
+            self.CurrentPlatoonThreatAntiSurface = self:CalculatePlatoonThreat('Surface', categories.ALLUNITS)
             StartGunshipThreads(aiBrain, self)
             self:ChangeState(self.DecideWhatToDo)
             return
@@ -100,7 +102,7 @@ AIPlatoonGunshipBehavior = Class(AIPlatoonRNG) {
                             local bp = e.Blueprint
                             totalEnemyAntiAirThreat = totalEnemyAntiAirThreat + bp.Defense.AirThreatLevel
                             totalEnemyAntiAirHealth = totalEnemyAntiAirHealth + e:GetHealth()
-                            if not newTarget and not e.Blueprint.CategoriesHash.AIR then
+                            if not newTarget and not bp.CategoriesHash.AIR then
                                 newTarget = e
                             end
                         end

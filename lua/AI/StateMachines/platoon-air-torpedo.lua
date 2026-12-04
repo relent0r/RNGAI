@@ -178,6 +178,7 @@ AIPlatoonTorpedoBehavior = Class(AIPlatoonRNG) {
                     local tz = platPos[3] - targetPosition[3]
                     local targetDistance = tx * tx + tz * tz
                     local rawThreat = aiBrain:GetThreatAtPosition(targetPosition, aiBrain.BrainIntel.IMAPConfig.Rings, true, 'AntiAir')
+                    local threatDelay = false
                     
                     if targetDistance < 22500 then
                         local canEngage = self.CurrentPlatoonThreatAntiNavy > math.min(rawThreat, 24)
@@ -186,6 +187,8 @@ AIPlatoonTorpedoBehavior = Class(AIPlatoonRNG) {
                             --LOG('Torpedo Bomber using  high priority target at close range, raw threat was '..tostring(rawThreat)..' current platoon threat is '..tostring(self.CurrentPlatoonThreatAntiNavy))
                             self:ChangeState(self.AttackTarget)
                             return
+                        else
+                            threatDelay = true
                         end
                     else
                         local im = aiBrain.IntelManager
@@ -211,6 +214,27 @@ AIPlatoonTorpedoBehavior = Class(AIPlatoonRNG) {
                             end
                             --LOG('We are not going to attack him because hes too strong')
                         end
+                        threatDelay = true
+                    end
+                    if threatDelay then
+                        local hx = self.Home[1] - targetPosition[1]
+                        local hz = self.Home[3] - targetPosition[3]
+                        local targetDistanceToHome = hx * hx + hz * hz
+                        if targetDistanceToHome < 22500 and self.CurrentPlatoonThreatAntiNavy < 60 then
+                            local plat = StateUtils.GetClosestPlatoonRNG(self, 'TorpedoBehavior', false, 60)
+                            if plat and plat.PlatoonCount and plat.PlatoonCount < 25 then
+                                ----self:LogDebug(string.format('Bomber platoon is merging with another'))
+                                local platUnits = plat:GetPlatoonUnits()
+                                aiBrain:AssignUnitsToPlatoon(self, platUnits, 'Attack', 'None')
+                                import("/mods/rngai/lua/ai/statemachines/platoon-air-torpedo.lua").AssignToUnitsMachine({ }, plat, platUnits)
+                                ----self:LogDebug(string.format('Merged'))
+                            end
+                            coroutine.yield(25)
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
+
+
                     end
                     target = nil
                     self.BuilderData = {}

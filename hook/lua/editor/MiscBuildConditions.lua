@@ -322,19 +322,49 @@ function BaseCouldBuildMobileAA(aiBrain, locationType)
 end
 
 function GatewayValidation(aiBrain)
+    -- Tuning: curveExponent (1.1-2.0) and curveWeight (0.3-1.0+) raise requiredIncome per extra gate after #1 (roiScale = 1.0).
+    -- Role/mode factors (<1.0 earlier, ~1.0 stricter) and income gate base (250-400 * multiplier) adjust entry timing.
+    -- Increase curve/weight or role factors to curb stalls; lower them to spend high eco faster.
+
     local multiplier = aiBrain.EcoManager.EcoMultiplier
     local numUnits = aiBrain:GetCurrentUnits(categories.FACTORY * categories.GATE * categories.TECH3)
-    local gatewayLimit
     local currentRole = RUtils.GetCurrentRole(aiBrain)
-    if aiBrain.RNGEXP then
-        gatewayLimit = math.min(100 * (numUnits + 1), 1200)
+    local currentIncome = aiBrain.cmanager.income.r.m
+
+    local baseDraw = aiBrain.EcoManager.ApproxFactoryMassConsumption or 0
+    local engSpendData = (aiBrain.cmanager and aiBrain.cmanager.categoryspend and aiBrain.cmanager.categoryspend.eng) or {}
+    local totalEngSpend = (engSpendData.T1 or 0) + (engSpendData.T2 or 0) + (engSpendData.T3 or 0) + (engSpendData.com or 0)
+    local spendWeight = 0.80
+    local currentSpend = (baseDraw + totalEngSpend) * spendWeight
+
+    local gatewayBuildDraw = 23 * multiplier
+    local gatewayActiveDraw = 34 * multiplier
+
+    local nextCount = numUnits + 1
+    -- 1.0 for 1st gateway, rising with additional gateways to reflect diminishing ROI
+    local roiScale = 1.0 + (math.pow(nextCount - 1, 1.35) * 0.6)
+
+    local currentAndBuildDraw = currentSpend + gatewayBuildDraw
+    local activeGatewayLoad = nextCount * gatewayActiveDraw * roiScale
+    local requiredIncome
+    if numUnits == 0 then
+        -- 1st gateway only needs to fund construction draw on top of current spend (SACU eco offsets upkeep)
+        requiredIncome = currentSpend + gatewayBuildDraw
     else
-        gatewayLimit = math.min(200 * (numUnits + 1), 800)
+        requiredIncome = currentSpend + gatewayBuildDraw + (numUnits * gatewayActiveDraw * roiScale)
     end
-    if (aiBrain.EcoManager.CoreExtractorT3Percentage >= 1.0 or aiBrain.cmanager.income.r.m > 300) and (aiBrain.cmanager.income.r.m > (gatewayLimit * multiplier) or aiBrain.RNGEXP or currentRole == 'AirPlayer' ) then
-        --LOG('gatewayLimit went true at income of '..tostring(gatewayLimit))
+
+    if aiBrain.RNGEXP then
+        requiredIncome = requiredIncome * 0.70
+    elseif currentRole == 'AirPlayer' then
+        requiredIncome = requiredIncome * 0.80
+    end
+    --LOG('AI Name: '..aiBrain.Nickname..' | GatewayVal | inc:'..tostring(currentIncome)..' req:'..tostring(requiredIncome)..' base:'..tostring(baseDraw)..' eng:'..tostring(totalEngSpend)..' mult:'..tostring(multiplier)..' mexT3:'..tostring(aiBrain.EcoManager.CoreExtractorT3Percentage)..' gates:'..tostring(numUnits))
+
+    if (aiBrain.EcoManager.CoreExtractorT3Percentage >= 1.0 or currentIncome > (300 * multiplier)) and currentIncome >= requiredIncome then
         return true
     end
+
     return false
 end
 

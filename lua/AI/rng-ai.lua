@@ -5069,6 +5069,7 @@ AIBrain = Class(RNGAIBrainClass) {
                     --LOG('massStateCaution State Caution is true')
                     local massCycle = 0
                     local resourcesSaved = 0
+                    local massCategoriesAttempted = {}
                     while massStateCaution do
                         local massPriorityTable = {}
                         local priorityNum = 0
@@ -5110,13 +5111,13 @@ AIBrain = Class(RNGAIBrainClass) {
                         massCycle = massCycle + 1
                         for k, v in massPriorityTable do
                             local priorityUnitAlreadySet = false
-                            for l, b in unitTypePaused do
+                            for l, b in massCategoriesAttempted do
                                 if k == b then
                                     priorityUnitAlreadySet = true
                                 end
                             end
                             if priorityUnitAlreadySet then
-                                --RNGLOG('priorityUnit already in unitTypePaused, skipping')
+                                --RNGLOG('priorityUnit already attempted this cycle, skipping')
                                 continue
                             end
                             if v and v > priorityNum then
@@ -5125,6 +5126,7 @@ AIBrain = Class(RNGAIBrainClass) {
                             end
                         end
                         --LOG('Mass Deficit during loop is '..tostring(deficit)..' priority unit is '..tostring(priorityUnit))
+                        local resourcesSavedBefore = resourcesSaved
                         if priorityUnit == 'ENGINEER' then
                             local unitAlreadySet = false
                             for k, v in unitTypePaused do
@@ -5308,9 +5310,18 @@ AIBrain = Class(RNGAIBrainClass) {
                             local TMLs = GetListOfUnits(self, categories.STRUCTURE * categories.TACTICALMISSILEPLATFORM, false, false)
                             resourcesSaved = resourcesSaved + self:EcoSelectorManagerRNG(priorityUnit, TMLs, 'pause', 'MASS')
                         end
+                        if priorityUnit then
+                            RNGINSERT(massCategoriesAttempted, priorityUnit)
+                        end
                         massStateCaution, deficit = self:EcoManagerMassStateCheck()
                         --LOG('Mass Resources saved on this loop '..tostring(resourcesSaved))
                         --LOG('Mass Deficit during loop is now '..tostring(deficit))
+                        --LOG(string.format("RNG_ECO_MASS_AUDIT | AI=%s | t=%d | category=%s | savedThisAction=%.2f | savedCumulative=%.2f | deficit=%.2f | trend=%.2f | stored=%.1f | income/requested=%.2f/%.2f | factory L/A/N=%.2f/%.2f/%.2f | eng T1/T2/T3/com=%.2f/%.2f/%.2f/%.2f", tostring(self.Nickname), GetGameTimeSeconds(), tostring(priorityUnit), resourcesSaved - resourcesSavedBefore, resourcesSaved, deficit or 0, GetEconomyTrend(self, 'MASS'), GetEconomyStored(self, 'MASS'), GetEconomyIncome(self, 'MASS'), GetEconomyRequested(self, 'MASS'), self.cmanager.categoryspend.fact['Land'] or 0, self.cmanager.categoryspend.fact['Air'] or 0, self.cmanager.categoryspend.fact['Naval'] or 0, self.cmanager.categoryspend.eng.T1 or 0, self.cmanager.categoryspend.eng.T2 or 0, self.cmanager.categoryspend.eng.T3 or 0, self.cmanager.categoryspend.eng.com or 0))
+                        if not priorityUnit and massStateCaution then
+                            massCategoriesAttempted = {}
+                            massCycle = 0
+                            coroutine.yield(20)
+                        end
                         if resourcesSaved >= deficit then
                             coroutine.yield(15)
                             massStateCaution, deficit = self:EcoManagerMassStateCheck()
@@ -5428,6 +5439,7 @@ AIBrain = Class(RNGAIBrainClass) {
                     self.EngineerAssistManagerFocusPower = true
                     local powerCycle = 0
                     local resourcesSaved = 0
+                    local powerCategoriesAttempted = {}
                     while powerStateCaution do
                         local priorityNum = 0
                         local priorityUnit = false
@@ -5435,13 +5447,13 @@ AIBrain = Class(RNGAIBrainClass) {
                         powerCycle = powerCycle + 1
                         for k, v in self.EcoManager.PowerPriorityTable do
                             local priorityUnitAlreadySet = false
-                            for l, b in unitTypePaused do
+                            for l, b in powerCategoriesAttempted do
                                 if k == b then
                                     priorityUnitAlreadySet = true
                                 end
                             end
                             if priorityUnitAlreadySet then
-                                --RNGLOG('priorityUnit already in unitTypePaused, skipping')
+                                --RNGLOG('priorityUnit already attempted this cycle, skipping')
                                 continue
                             end
                             if v > priorityNum then
@@ -5450,6 +5462,7 @@ AIBrain = Class(RNGAIBrainClass) {
                             end
                         end
                         --RNGLOG('Doing anti power stall stuff for :'..priorityUnit)
+                        local resourcesSavedBefore = resourcesSaved
                         if priorityUnit == 'ENGINEER' then
                             local unitAlreadySet = false
                             for k, v in unitTypePaused do
@@ -5644,11 +5657,15 @@ AIBrain = Class(RNGAIBrainClass) {
                             local Nukes = GetListOfUnits(self, categories.STRUCTURE * categories.NUKE * (categories.TECH3 + categories.EXPERIMENTAL), false, false)
                             resourcesSaved = resourcesSaved + self:EcoSelectorManagerRNG(priorityUnit, Nukes, 'pause', 'ENERGY')
                         end
+                        if priorityUnit then
+                            RNGINSERT(powerCategoriesAttempted, priorityUnit)
+                        end
                         coroutine.yield(5)
                         powerStateCaution, deficit = self:EcoManagerPowerStateCheck()
                         --LOG('Energy stall management for '..self.Nickname)
                         --LOG('Energy Resources saved on this loop '..tostring(resourcesSaved))
                         --LOG('Energy Deficit during loop is now '..tostring(deficit))
+                        --LOG(string.format("RNG_ECO_POWER_AUDIT | AI=%s | t=%d | category=%s | savedThisAction=%.2f | savedCumulative=%.2f | deficit=%.2f | trend=%.2f | storedRatio=%.3f | income/requested=%.2f/%.2f", tostring(self.Nickname), GetGameTimeSeconds(), tostring(priorityUnit), resourcesSaved - resourcesSavedBefore, resourcesSaved, deficit or 0, GetEconomyTrend(self, 'ENERGY'), GetEconomyStoredRatio(self, 'ENERGY'), GetEconomyIncome(self, 'ENERGY'), GetEconomyRequested(self, 'ENERGY')))
                         if resourcesSaved >= deficit then
                             coroutine.yield(15)
                             powerStateCaution, deficit = self:EcoManagerPowerStateCheck()
@@ -5656,7 +5673,11 @@ AIBrain = Class(RNGAIBrainClass) {
                         end
                         if powerStateCaution then
                             --RNGLOG('Power State Caution still true after first pass')
-                            if powerCycle > 11 then
+                            if not priorityUnit then
+                                powerCategoriesAttempted = {}
+                                powerCycle = 0
+                                coroutine.yield(20)
+                            elseif powerCycle > 11 then
                                 --RNGLOG('Power Cycle Threashold met, waiting longer')
                                 coroutine.yield(100)
                                 powerCycle = 0

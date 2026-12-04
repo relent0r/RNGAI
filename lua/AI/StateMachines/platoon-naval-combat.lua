@@ -91,32 +91,43 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
             if threat.allyTotal and threat.enemyTotal and threat.allyTotal*1.1 < threat.enemyTotal then
                 --self:LogDebug(string.format('Current status at position is '..tostring(currentStatus)))
             end
-            if threat.allySub and threat.enemySub and threat.enemyrange > 0 
+            local threatRequiresRetreat = threat.allySub and threat.enemySub and threat.enemyrange > 0
             and (threat.allySub*1.1 < threat.enemySub and threat.enemyrange >= self['rngdata'].MaxPlatoonWeaponRange or threat.allySub*1.3 < threat.enemySub) and currentStatus ~= 'Allied'
-            or threat.allySub and threat.enemySub and threat.allySurface and threat.enemySurface and threat.enemyrange > 0 and (threat.allySurface*1.1 < threat.enemySurface 
-            and threat.allySub*1.1 < threat.enemySub and threat.enemyrange >= self['rngdata'].MaxPlatoonWeaponRange or threat.allySub*1.3 < threat.enemySub and threat.allySurface*1.1 < threat.enemySurface) and currentStatus ~= 'Allied' then
-                --self:LogDebug(string.format('Retreating due to threat'))
-                --self:LogDebug(string.format('Enemy Threat '..threat.enemyTotal..' max enemy weapon range '..threat.enemyrange))
-                --self:LogDebug(string.format('Ally Threat '..threat.allyTotal..' max ally weapon range '..threat.allyrange))
+            or threat.allySub and threat.enemySub and threat.allySurface and threat.enemySurface and threat.enemyrange > 0 and (threat.allySurface*1.1 < threat.enemySurface
+            and threat.allySub*1.1 < threat.enemySub and threat.enemyrange >= self['rngdata'].MaxPlatoonWeaponRange or threat.allySub*1.3 < threat.enemySub and threat.allySurface*1.1 < threat.enemySurface) and currentStatus ~= 'Allied'
+
+            local target
+            if not target then
+                --self:LogDebug(string.format('Checking for simple target'))
+                if StateUtils.SimpleNavalTarget(self,aiBrain) then
+                    local primaryTarget = self.targetcandidates[1]
+                    local bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(
+                        self, aiBrain, primaryTarget
+                    )
+                    if targetSafe then
+                        self:ChangeState(self.CombatLoop)
+                        return
+                    end
+                    if bufferPosition and NavUtils.CanPathTo(self.MovementLayer, self.Pos, bufferPosition) then
+                        self.BuilderData = {
+                            Position = bufferPosition,
+                            CutOff = 225,
+                        }
+                        self.dest = bufferPosition
+                        self:ChangeState(self.Navigating)
+                        return
+                    end
+                end
+            end
+
+            if threatRequiresRetreat then
                 local closestBase = StateUtils.GetClosestBaseRNG(aiBrain, self, self.Pos, true)
                 local basePos = aiBrain.BuilderManagers[closestBase].Position
                 local bx = self.Pos[1] - basePos[1]
                 local bz = self.Pos[3] - basePos[3]
                 local baseDistance = bx * bx + bz * bz
                 if baseDistance > 900 then
-                    --self:LogDebug(string.format('DecideWhatToDo Ordered to retreat due to local threat'))
                     self:ChangeState(self.Retreating)
-                    return
-                else
-                    --self:LogDebug(string.format('DecideWhatToDo Ordered to retreat but already close to base, stand and fight'))
-                end
-            end
-            local target
-            if not target then
-                --self:LogDebug(string.format('Checking for simple target'))
-                if StateUtils.SimpleNavalTarget(self,aiBrain) then
-                    --self:LogDebug(string.format('DecideWhatToDo found simple target'))
-                    self:ChangeState(self.CombatLoop)
                     return
                 end
             end
@@ -142,17 +153,18 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                 end
             end
             if not target then
-                local targetCandidates
+                local targetCandidates, targetApproachPositions
                 local searchFilter = (categories.NAVAL + categories.AMPHIBIOUS + categories.HOVER + categories.HOVER + categories.STRUCTURE) - categories.INSIGNIFICANTUNIT
                 if self.CurrentPlatoonThreatAntiSurface == 0 then
-                    targetCandidates = StateUtils.GetClosestTargetByIMAP(aiBrain, self, self.Home, 'Naval', searchFilter, 'AntiSub', 'Sub')
+                    targetCandidates, targetApproachPositions = StateUtils.GetClosestTargetByIMAP(aiBrain, self, self.Home, 'Naval', searchFilter, 'AntiSub', 'Sub')
                 else
-                    targetCandidates = StateUtils.GetClosestTargetByIMAP(aiBrain, self, self.Home, 'Naval', searchFilter, 'AntiSub', 'Water')
+                    targetCandidates, targetApproachPositions = StateUtils.GetClosestTargetByIMAP(aiBrain, self, self.Home, 'Naval', searchFilter, 'AntiSub', 'Water')
                 end
                 if targetCandidates then
                     --self:LogDebug(string.format('targetCandidates return, looking for closest target'))
                     local closestTarget
                     local closestTargetPos
+                    local closestAttackPosition
                     for l, m in targetCandidates do
                         if m and not m.Dead then
                             --self:LogDebug(string.format('targetCandidate '..m.UnitId))
@@ -168,19 +180,23 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                             if not closestTarget or tmpDistance < closestTarget then
                                 target = m
                                 closestTargetPos = enemyPos
+                                closestAttackPosition = (targetApproachPositions and targetApproachPositions[m.EntityId]) or enemyPos
                                 closestTarget = tmpDistance
                             end
                         end
                     end
-                    if NavUtils.CanPathTo(self.MovementLayer, self.Pos, closestTargetPos) then
-                        local rx = self.Pos[1] - closestTargetPos[1]
-                        local rz = self.Pos[3] - closestTargetPos[3]
+                    local bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(
+                        self, aiBrain, target, closestTargetPos
+                    )
+                    if targetSafe and NavUtils.CanPathTo(self.MovementLayer, self.Pos, closestAttackPosition) then
+                        local rx = self.Pos[1] - closestAttackPosition[1]
+                        local rz = self.Pos[3] - closestAttackPosition[3]
                         local posDistance = rx * rx + rz * rz
                         if posDistance > 6400 then
                             --self:LogDebug(string.format('Moving to target'))
                             self.BuilderData = {
                                 AttackTarget = target,
-                                Position = closestTargetPos,
+                                Position = closestAttackPosition,
                                 CutOff = 400
                             }
                             self.dest = self.BuilderData.Position
@@ -192,8 +208,14 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                             self:ChangeState(self.CombatLoop)
                             return
                         end
-                    else
-                        --self:LogDebug(string.format('Have attack position but cant path to it, position is '..tostring(closestTargetPos)))
+                    elseif bufferPosition and NavUtils.CanPathTo(self.MovementLayer, self.Pos, bufferPosition) then
+                        self.BuilderData = {
+                            Position = bufferPosition,
+                            CutOff = 225,
+                        }
+                        self.dest = bufferPosition
+                        self:ChangeState(self.Navigating)
+                        return
                     end
                 else
                     --self:LogDebug(string.format('No targetCandidate table'))
@@ -350,8 +372,25 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                     --self:LogDebug(string.format('Naval platoon found enemy unit'))
                     local target, acuInRange, acuUnit, totalThreat = RUtils.AIFindBrainTargetInCloseRangeRNG(aiBrain, self, self.Pos, 'Attack', searchRange, (categories.MOBILE * (categories.NAVAL + categories.AMPHIBIOUS) + categories.STRUCTURE * categories.ANTINAVY) - categories.AIR - categories.SCOUT - categories.WALL, categoryList, false)
                     IssueClearCommands(self:GetSquadUnits('Attack'))
+                    local bufferPosition, targetSafe = false, false
+                    if target and not target.Dead then
+                        bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(
+                            self, aiBrain, target, target:GetPosition()
+                        )
+                        if bufferPosition and NavUtils.CanPathTo(
+                            self.MovementLayer, self.Pos, bufferPosition
+                        ) then
+                            self.BuilderData = {
+                                Position = bufferPosition,
+                                CutOff = 225,
+                            }
+                            self.dest = bufferPosition
+                            self:ChangeState(self.Navigating)
+                            return
+                        end
+                    end
                     --RNGLOG('* NavalAttackAIRNG while pathing platoon threat is '..self.CurrentPlatoonThreatAntiSurface..' total antisurface threat of enemy'..totalThreat['AntiSurface']..'total antinaval threat is '..totalThreat['AntiNaval'])
-                    if (self.CurrentPlatoonThreatAntiSurface < totalThreat['AntiSurface'] and self.CurrentPlatoonThreatAntiNavy < totalThreat['AntiNaval'] or self.CurrentPlatoonThreatAntiNavy < totalThreat['AntiNaval']) and (target and not target.Dead or acuUnit) then
+                    if not targetSafe and (self.CurrentPlatoonThreatAntiSurface < totalThreat['AntiSurface'] and self.CurrentPlatoonThreatAntiNavy < totalThreat['AntiNaval'] or self.CurrentPlatoonThreatAntiNavy < totalThreat['AntiNaval']) and (target and not target.Dead or acuUnit) then
                         --self:LogDebug(string.format('High threat taking action'))
                         if target and not target.Dead then
                             targetPosition = target:GetPosition()
@@ -423,15 +462,19 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                         end
                     end
                     if target and not target.Dead then
-                        self.BuilderData = {
-                            AttackTarget = target,
-                            Position = target:GetPosition(),
-                            CutOff = 400
-                        }
-                        --self:LogDebug(string.format('Target found, moving to combat loop'))
-                        self.targetcandidates = {target}
-                        self:ChangeState(self.CombatLoop)
-                        return
+                        if targetSafe then
+                            self.BuilderData = {
+                                AttackTarget = target,
+                                Position = target:GetPosition(),
+                                CutOff = 400
+                            }
+                            self.targetcandidates = {target}
+                            self:ChangeState(self.CombatLoop)
+                            return
+                        else
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
                     else
                         self:MoveToLocation(waypoint, false)
                         break
@@ -468,13 +511,6 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
             return
         end,
 
-        Visualize = function(self)
-            local position = self.Pos
-            local target = self.dest
-            if position and target then
-                DrawLinePop(position, target, self.StateColor)
-            end
-        end
     },
 
     Retreating = State {
@@ -727,7 +763,7 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                     end
     
                     if target then
-                        if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' and closestTarget and (closestTarget > (unitRange*unitRange+400)*(unitRange*unitRange+400)) then
+                        if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' and closestTarget and (closestTarget > (unitRange*unitRange+400)) then
                             if not approxThreat then
                                 approxThreat = RUtils.GrabPosDangerRNG(aiBrain, unitPos, self.EnemyRadius * 0.7, self.EnemyRadius, true, true, false)
                             end
@@ -885,6 +921,6 @@ ThreatThread = function(aiBrain, platoon)
         platoon.CurrentPlatoonThreatAntiSurface = platoon.CurrentPlatoonThreatDirectFireAntiSurface + platoon.CurrentPlatoonThreatIndirectFireAntiSurface
         platoon.CurrentPlatoonThreatAntiNavy = platoon:CalculatePlatoonThreat('Sub', categories.ALLUNITS)
         platoon.CurrentPlatoonThreatAntiAir = platoon:CalculatePlatoonThreat('Air', categories.ALLUNITS)
-        coroutine.yield(35)
+        coroutine.yield(25)
     end
 end

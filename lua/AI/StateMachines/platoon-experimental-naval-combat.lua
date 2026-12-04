@@ -366,7 +366,7 @@ AIExperimentalNavalBehavior = Class(AIPlatoonRNG) {
                     end
     
                     if target then
-                        if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' and closestTarget and (closestTarget > (unitRange*unitRange+400)*(unitRange*unitRange+400)) then
+                        if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' and closestTarget and (closestTarget > (unitRange*unitRange+400)) then
                             if not approxThreat then
                                 approxThreat = RUtils.GrabPosDangerRNG(aiBrain, unitPos, self.EnemyRadius * 0.7, self.EnemyRadius, true, true, false)
                             end

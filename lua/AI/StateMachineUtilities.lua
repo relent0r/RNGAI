@@ -19,7 +19,7 @@ local RNGTableEmpty = table.empty
 
 CrossP = function(vec1,vec2,n)--cross product
     local z = vec2[3] + n * (vec2[1] - vec1[1])
-    local y = vec2[2] - n * (vec2[2] - vec1[2])
+    local y = vec2[2]
     local x = vec2[1] - n * (vec2[3] - vec1[3])
     return {x,y,z}
 end
@@ -92,7 +92,7 @@ end
 
 SimpleTarget = function(platoon, aiBrain, specificPosition)--find enemies in a range and attack them- lots of complicated stuff here
     local function ViableTargetCheck(unit, unitPosition)
-        if unit.Dead or not unit then return false end
+        if not unit or unit.Dead then return false end
         if platoon.MovementLayer=='Amphibious' then
             if NavUtils.CanPathTo(platoon.MovementLayer, platoon.Pos,unit:GetPosition()) then
                 return true
@@ -168,7 +168,7 @@ SetTargetData = function(aiBrain, platoon, target)
     local platPos = platoon.Pos or platoon:GetPlatoonPosition()
     local unitPos = target:GetPosition()
     local gameTime = GetGameTimeSeconds()
-    local id = target.EntityId
+    local id = platoon.machinedata.id
     if not target['rngdata'] then
         target['rngdata'] = {}
     end
@@ -205,7 +205,7 @@ end
 
 SimpleNavalTarget = function(platoon, aiBrain)
     local function ViableTargetCheck(unit, unitPosition, platoonRange)
-        if unit.Dead or not unit then return false end
+        if not unit or unit.Dead then return false end
         if platoon:CanAttackTarget('attack', unit) then
             if not NavUtils.CanPathTo(platoon.MovementLayer, platoon.Pos,unitPosition) then
                 local checkPoints = NavUtils.GetPositionsInRadius('Water', unitPosition, platoonRange, 6)
@@ -294,12 +294,6 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
         return false, false
     end
 
-    platoon.NavalSafetyDebug = {
-        targetPos = targetPos,
-        candidates = {},
-        decision = 'unknown',
-    }
-
     local navalZones = aiBrain.Zones and aiBrain.Zones.Naval
     local zoneSet = navalZones and navalZones.zones
     local zoneIndex = navalZones and navalZones.index
@@ -367,81 +361,32 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
     local targetDanger = RUtils.GrabPosDangerRNG(
         aiBrain, targetPos, platoon.EnemyRadius * 0.7, platoon.EnemyRadius, true, true, false, true
     )
+    local enemyRange = targetDanger.enemyrange or 0
+    local safeDistance = enemyRange + 25
+    local safeDistanceSq = safeDistance * safeDistance
     local zoneOutmatched = IsZoneOutmatched(targetZone)
     local locallyOutmatched = IsLocallyOutmatched(targetDanger)
+    local targetDx = platoon.Pos[1] - targetPos[1]
+    local targetDz = platoon.Pos[3] - targetPos[3]
+    local targetDistanceSq = targetDx * targetDx + targetDz * targetDz
+    local platoonRangeSq = platoonRange * platoonRange
+    local rangeAwareSurfaceFleet = platoonSurfaceCount > 0 and platoonSubmersibleCount == 0
+    local rangeAdvantage = enemyRange < platoonRange and
+        (enemyRange > 0 or (targetDanger.enemyTotal or 0) <= 0)
+    local inSafeFiringWindow = rangeAwareSurfaceFleet and targetDistanceSq >= safeDistanceSq and
+        targetDistanceSq <= platoonRangeSq and rangeAdvantage
+    local rangeSafeToEngage = inSafeFiringWindow and not locallyOutmatched
     local builderManager = targetZone and targetZone.BuilderManager
     local factoryManager = builderManager and builderManager.FactoryManager
     local activeBaseZone = factoryManager and factoryManager.LocationActive
-    local targetUnitId = target and target.UnitId or 'position'
-    local baseManagerName = builderManager and (builderManager.LocationType or builderManager.BaseType) or 'none'
-    platoon.NavalSafetyDebug.submersibleOnly = submersibleOnly
-    platoon.NavalSafetyDebug.subHeavy = subHeavy
-    platoon.NavalSafetyDebug.submersibleCount = platoonSubmersibleCount
-    platoon.NavalSafetyDebug.surfaceCount = platoonSurfaceCount
 
-    LOG(string.format(
-        'RNGAI:[NavalStrength] target=%s subsOnly=%s subHeavy=%s subCount=%d surfaceCount=%d AS=%s/%s N=%s/%s range=%s',
-        tostring(targetUnitId), tostring(submersibleOnly), tostring(subHeavy),
-        platoonSubmersibleCount, platoonSurfaceCount,
-        tostring(platoonThreatAntiSurface), tostring(targetZone and targetZone.enemyantisurfacethreat or 0),
-        tostring(platoonThreatAntiNavy), tostring(targetZone and targetZone.enemynavalthreat or 0),
-        tostring(platoonRange)
-    ))
-    LOG(string.format(
-        'RNGAI:[NavalLocalStrength] enemyTotal=%.1f allyTotal=%.1f enemySub=%.1f allySub=%.1f enemyRange=%.1f',
-        targetDanger.enemyTotal or 0, targetDanger.allyTotal or 0,
-        targetDanger.enemySub or 0, targetDanger.allySub or 0, targetDanger.enemyrange or 0
-    ))
-
-    if not zoneOutmatched and not locallyOutmatched then
-        platoon.NavalSafetyDebug.decision = 'safe'
-        platoon.NavalSafetyDebug.zoneId = targetZoneId
-        platoon.NavalSafetyDebug.zoneOutmatched = zoneOutmatched
-        platoon.NavalSafetyDebug.localOutmatched = locallyOutmatched
-        platoon:LogDebug(string.format(
-            'Naval safety: target %s safe to engage; zone=%s baseManager=%s activeBase=%s zoneThreat(AS=%.1f,N=%.1f) localThreat(enemy=%.1f,sub=%.1f,range=%.1f)',
-            tostring(targetUnitId), tostring(targetZoneId), tostring(baseManagerName), tostring(activeBaseZone),
-            targetZone and targetZone.enemyantisurfacethreat or 0,
-            targetZone and targetZone.enemynavalthreat or 0, targetDanger.enemyTotal or 0,
-            targetDanger.enemySub or 0, targetDanger.enemyrange or 0
-        ))
+    if (not zoneOutmatched and not locallyOutmatched) or rangeSafeToEngage then
         return true, false
     end
 
     if activeBaseZone then
-        platoon.NavalSafetyDebug.decision = 'hold-base'
-        platoon.NavalSafetyDebug.zoneId = targetZoneId
-        platoon.NavalSafetyDebug.zoneOutmatched = zoneOutmatched
-        platoon.NavalSafetyDebug.localOutmatched = locallyOutmatched
-        platoon:LogDebug(string.format(
-            'Naval safety: target %s is unsafe but zone=%s has active naval base %s; holding to defend base (zoneOutmatched=%s, localOutmatched=%s)',
-            tostring(targetUnitId), tostring(targetZoneId),
-            tostring(baseManagerName),
-            tostring(zoneOutmatched), tostring(locallyOutmatched)
-        ))
         return true, false
     end
-
-    LOG(string.format(
-        'RNGAI: [NavalSafety] rejected target=%s target=(%.0f,%.0f) current=(%.0f,%.0f) zone=%s status=%s base=%s active=%s outmatched=%s/%s threat(AS=%.1f,N=%.1f,enemy=%.1f,sub=%.1f,range=%.1f) platoon(AS=%.1f,N=%.1f,range=%.1f)',
-        tostring(targetUnitId), targetPos[1], targetPos[3], platoon.Pos[1], platoon.Pos[3],
-        tostring(targetZoneId), tostring(targetZone and targetZone.status or 'unknown'),
-        tostring(baseManagerName), tostring(activeBaseZone), tostring(zoneOutmatched), tostring(locallyOutmatched),
-        targetZone and targetZone.enemyantisurfacethreat or 0,
-        targetZone and targetZone.enemynavalthreat or 0, targetDanger.enemyTotal or 0,
-        targetDanger.enemySub or 0, targetDanger.enemyrange or 0,
-        platoonThreatAntiSurface, platoonThreatAntiNavy, platoonRange
-    ))
-
-    platoon:LogDebug(string.format(
-        'Naval safety: target %s rejected; zone=%s status=%s zoneOutmatched=%s localOutmatched=%s threat(AS=%.1f,N=%.1f,enemy=%.1f,sub=%.1f,range=%.1f), platoon(AS=%.1f,N=%.1f,range=%.1f)',
-        tostring(targetUnitId), tostring(targetZoneId), tostring(targetZone and targetZone.status or 'unknown'),
-        tostring(zoneOutmatched), tostring(locallyOutmatched),
-        targetZone and targetZone.enemyantisurfacethreat or 0,
-        targetZone and targetZone.enemynavalthreat or 0, targetDanger.enemyTotal or 0,
-        targetDanger.enemySub or 0, targetDanger.enemyrange or 0,
-        platoonThreatAntiSurface, platoonThreatAntiNavy, platoonRange
-    ))
 
     local currentZoneId = zoneIndex and MAP:GetZoneID(platoon.Pos, zoneIndex)
     local currentZone = zoneSet and currentZoneId and zoneSet[currentZoneId]
@@ -449,37 +394,29 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
         currentZone = zoneSet[platoon.ZoneID]
     end
     if not currentZone or not currentZone.edges then
-        platoon.NavalSafetyDebug.decision = 'no-buffer'
-        platoon.NavalSafetyDebug.zoneId = currentZoneId or platoon.ZoneID
-        platoon:LogDebug(string.format(
-            'Naval safety: cannot search for buffer from zone=%s; zone or adjacent edges unavailable',
-            tostring(currentZoneId or platoon.ZoneID)
-        ))
         return false, false
     end
 
-    local enemyRange = targetDanger.enemyrange or 0
-    local safeDistance = math.max(enemyRange + 25, platoonRange + 15)
-    local safeDistanceSq = safeDistance * safeDistance
+    if not rangeAwareSurfaceFleet then
+        safeDistance = math.max(safeDistance, platoonRange + 15)
+        safeDistanceSq = safeDistance * safeDistance
+    end
     local bestPosition
     local bestDistanceSq
 
     for _, edge in currentZone.edges do
         local adjacentZone = edge.zone
         local candidatePos = adjacentZone and adjacentZone.pos
-        if candidatePos and adjacentZone.status ~= 'Hostile' and not IsZoneOutmatched(adjacentZone) then
+        if candidatePos and adjacentZone.status ~= 'Hostile' and
+            (rangeAwareSurfaceFleet or not IsZoneOutmatched(adjacentZone)) then
             local dxToTarget = candidatePos[1] - targetPos[1]
             local dzToTarget = candidatePos[3] - targetPos[3]
             local targetDistanceSq = dxToTarget * dxToTarget + dzToTarget * dzToTarget
-            if targetDistanceSq >= safeDistanceSq then
+            if targetDistanceSq >= safeDistanceSq and
+                (not rangeAwareSurfaceFleet or targetDistanceSq <= platoonRangeSq) then
                 local candidateDanger = RUtils.GrabPosDangerRNG(
                     aiBrain, candidatePos, platoon.EnemyRadius * 0.7, platoon.EnemyRadius, true, true, false, true
                 )
-                table.insert(platoon.NavalSafetyDebug.candidates, {
-                    pos = candidatePos,
-                    rejected = IsLocallyOutmatched(candidateDanger),
-                    zoneId = edge.zone.id,
-                })
                 if not IsLocallyOutmatched(candidateDanger) then
                     local dxFromPlatoon = candidatePos[1] - platoon.Pos[1]
                     local dzFromPlatoon = candidatePos[3] - platoon.Pos[3]
@@ -494,26 +431,6 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
         end
     end
 
-    if bestPosition then
-        local dxToTarget = bestPosition[1] - targetPos[1]
-        local dzToTarget = bestPosition[3] - targetPos[3]
-        platoon.NavalSafetyDebug.decision = 'buffer'
-        platoon.NavalSafetyDebug.bufferPos = bestPosition
-        platoon.NavalSafetyDebug.requiredDistance = safeDistance
-        platoon.NavalSafetyDebug.zoneId = currentZoneId
-        platoon:LogDebug(string.format(
-            'Naval safety: selected buffer position (%.1f, %.1f), targetDistance=%.1f, requiredDistance=%.1f, enemyRange=%.1f',
-            bestPosition[1], bestPosition[3], math.sqrt(dxToTarget * dxToTarget + dzToTarget * dzToTarget),
-            safeDistance, enemyRange
-        ))
-    else
-        platoon.NavalSafetyDebug.decision = 'no-buffer'
-        platoon.NavalSafetyDebug.zoneId = currentZoneId
-        platoon:LogDebug(string.format(
-            'Naval safety: no safe reachable adjacent zone found from zone=%s; caller should retreat',
-            tostring(currentZoneId)
-        ))
-    end
     return false, bestPosition or false
 end
 
@@ -625,11 +542,9 @@ VariableKite = function(platoon, unit, target, maxPlatoonRangeOverride, checkLay
     local outsideWeaponRange = targetDistanceSq > weaponRange * weaponRange
 
     if VDist3Sq(pos, dest) > distanceCheck or outsideWeaponRange then
-        if unit.GetNavigator then
-            local navigator = unit:GetNavigator()
-            if navigator then
-                navigator:SetGoal(dest)
-            end
+        local navigator = unit.GetNavigator and unit:GetNavigator()
+        if navigator then
+            navigator:SetGoal(dest)
         else
             IssueClearCommands({unit})
             IssueMove({unit}, dest)
@@ -755,16 +670,25 @@ SpreadMove = function(unitgroup,location)
             end
         end
     end
-    local loc1=CrossP(sum,location,-num/VDist3(sum,location))
-    local loc2=CrossP(sum,location,num/VDist3(sum,location))
+    local distance = VDist3(sum, location)
+    local loc1
+    local loc2
+    if distance > 0.001 then
+        loc1 = CrossP(sum, location, -num / distance)
+        loc2 = CrossP(sum, location, num / distance)
+    else
+        loc1 = {location[1] - num, location[2], location[3]}
+        loc2 = {location[1] + num, location[2], location[3]}
+    end
     for i,v in unitgroup do
-        if v.GetNavigator then
-            local navigator = v:GetNavigator()
+        if v and not v.Dead then
+            local destination = Midpoint(loc1, loc2, i / num)
+            local navigator = v.GetNavigator and v:GetNavigator()
             if navigator then
-                navigator:SetGoal(Midpoint(loc1,loc2,i/num))
+                navigator:SetGoal(destination)
+            else
+                IssueMove({v}, destination)
             end
-        else
-            IssueMove({v},Midpoint(loc1,loc2,i/num))
         end
     end
 end
@@ -919,6 +843,9 @@ GetUnitMaxWeaponRange = function(unit, filterType, enhancementReset)
     local maxRange
     if unit and not unit.Dead then
         if not filterType and not enhancementReset then
+            if not unit['rngdata'] then
+                unit['rngdata'] = {}
+            end
             if unit['rngdata'].MaxWeaponRange then
                 --LOG('Found precached weapon range for unit '..tostring(unit.UnitId)..' max weapon range is '..tostring(unit['rngdata'].MaxWeaponRange))
                 return unit['rngdata'].MaxWeaponRange
@@ -1261,7 +1188,7 @@ GetClosestBaseRNG = function(aiBrain, platoon, platoonPosition, naval)
 end
 
 
-GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, angleTargetPos)
+GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, angleTargetPos, neededThreat)
     local aiBrain = platoon:GetBrain()
     if not aiBrain then
         return
@@ -1314,6 +1241,23 @@ GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, 
         if platoon.MovementLayer ~= aPlat.MovementLayer then
             continue
         end
+
+        if neededThreat then
+            local hasThreat = false
+            if neededThreat.antiSurface and (aPlat.CurrentPlatoonThreatAntiSurface or 0) > 0 then
+                hasThreat = true
+            end
+            if neededThreat.antiNavy and (aPlat.CurrentPlatoonThreatAntiNavy or 0) > 0 then
+                hasThreat = true
+            end
+            if neededThreat.antiAir and (aPlat.CurrentPlatoonThreatAntiAir or 0) > 0 then
+                hasThreat = true
+            end
+            if not hasThreat then
+                continue
+            end
+        end
+
         local aPlatPos = GetPlatoonPosition(aPlat)
         local aPlatDistance = VDist2Sq(platPos[1],platPos[3],aPlatPos[1],aPlatPos[3])
         if aPlatDistance < closestDistance then
@@ -1450,6 +1394,7 @@ MergeWithNearbyPlatoonsRNG = function(self, stateMachineType, radius, maxMergeNu
 
     local AlliedPlatoons = aiBrain:GetPlatoonsList()
     local bMergedPlatoons = false
+    local mergedUnits
     local closestPlatoon = false
     local closestPlatoonPosition = false
     local closestPlatoonDistanceSq = radiusSq
@@ -1518,6 +1463,7 @@ MergeWithNearbyPlatoonsRNG = function(self, stateMachineType, radius, maxMergeNu
                 if bValidUnits then
                     --LOG("*AI DEBUG: Merging platoons " .. self.PlatoonName .. ": (" .. platPos[1] .. ", " .. platPos[3] .. ") and " .. aPlat.PlatoonName .. ": (" .. allyPlatPos[1] .. ", " .. allyPlatPos[3] .. ")")
                     aiBrain:AssignUnitsToPlatoon(aPlat, validUnits, 'Attack', 'GrowthFormation')
+                    mergedUnits = validUnits
                     bMergedPlatoons = true
                     break
                 end
@@ -1544,7 +1490,7 @@ MergeWithNearbyPlatoonsRNG = function(self, stateMachineType, radius, maxMergeNu
         return closestPlatoon, closestPlatoonPosition, closestPlatoonDistanceSq
     end
     if bMergedPlatoons then
-        IssueClearCommands(GetPlatoonUnits(self))
+        IssueClearCommands(mergedUnits or GetPlatoonUnits(self))
     end
     return bMergedPlatoons
 end
@@ -1571,11 +1517,11 @@ CenterAndMergeNearbyPlatoonsRNG = function(platoon, stateMachineType, radius, ma
         'Naval merge: found platoon at (%.1f, %.1f), distance=%.1f; centering before merge',
         mergePosition[1], mergePosition[3], math.sqrt(mergeDistanceSq)
     ))
+    local formationPosition = platoon.Pos
+    RUtils.CenterPlatoonUnitsRNG(platoon, formationPosition)
     local unitsCentered = false
-    for _ = 1, 6 do
-        local formationPosition = platoon.Pos
-
-        RUtils.CenterPlatoonUnitsRNG(platoon, formationPosition)
+    local ticksWaited = 0
+    while ticksWaited <= 60 do
         unitsCentered = true
         for _, unit in GetPlatoonUnits(platoon) do
             if not unit.Dead then
@@ -1592,21 +1538,28 @@ CenterAndMergeNearbyPlatoonsRNG = function(platoon, stateMachineType, radius, ma
         if unitsCentered then
             break
         end
+        if ticksWaited == 60 then
+            break
+        end
         coroutine.yield(10)
+        ticksWaited = ticksWaited + 10
         if IsDestroyed(platoon) then
             return false
         end
     end
 
-    if unitsCentered and aiBrain:PlatoonExists(mergePlatoon) then
+    if not unitsCentered then
+        platoon:LogDebug(string.format('Naval merge: formation did not fully center after 60 ticks; attempting merge'))
+    end
+    if aiBrain:PlatoonExists(mergePlatoon) then
         local merged = MergeWithNearbyPlatoonsRNG(
             platoon, stateMachineType, radius, maxMergeNumber, ignoreBase, nil, ignoreRaid, false, mergePlatoon
         )
-        platoon:LogDebug(string.format('Naval merge: centered formation merge %s', tostring(merged)))
+        platoon:LogDebug(string.format('Naval merge: formation merge %s', tostring(merged)))
         return merged
     end
 
-    platoon:LogDebug(string.format('Naval merge: formation did not close within 60 ticks; delaying merge'))
+    platoon:LogDebug(string.format('Naval merge: target platoon no longer exists'))
     return false
 end
 
@@ -1615,58 +1568,13 @@ HandleUnsafeNavalTargetRNG = function(platoon, aiBrain, target, targetPosition, 
         platoon, aiBrain, target, targetPosition
     )
     if safeToEngage then
-        if platoon.NavalSafetyDebug then
-            platoon.NavalSafetyDebug.action = 'engage'
-        end
         return false, true
     end
 
     if bufferPosition then
-        local distX = platoon.Pos[1] - bufferPosition[1]
-        local distZ = platoon.Pos[3] - bufferPosition[3]
-        if distX * distX + distZ * distZ > 400 then
-            platoon.BuilderData = {
-                Position = bufferPosition,
-                CutOff = cutOff or 225
-            }
-            platoon.dest = bufferPosition
-            local path = AIAttackUtils.PlatoonGenerateSafePathToRNG(
-                aiBrain, 'Water', platoon.Pos, bufferPosition, 1000, 160
-            )
-            if path and RNGGETN(path) > 0 then
-                platoon.path = path
-                if platoon.NavalSafetyDebug then
-                    platoon.NavalSafetyDebug.action = 'navigate-buffer'
-                    platoon.NavalSafetyDebug.path = path
-                end
-                platoon:LogDebug(string.format('Unsafe naval target: moving to safe adjacent zone'))
-                platoon:ChangeState(platoon.Navigating)
-                return true, false
-            end
-            if platoon.NavalSafetyDebug then
-                platoon.NavalSafetyDebug.action = 'no-path'
-            end
-            platoon:LogDebug(string.format('Naval safety: safe buffer selected but no path; skipping target'))
-        else
-            if platoon.NavalSafetyDebug then
-                platoon.NavalSafetyDebug.action = 'merge-at-buffer'
-            end
-            CenterAndMergeNearbyPlatoonsRNG(
-                platoon, platoon.MergeType, 65, 25, false
-            )
-            coroutine.yield(30)
-            return true, false
-        end
-    else
-        platoon:LogDebug(string.format('Naval safety: no safe buffer available; skipping target'))
+        return bufferPosition, false
     end
 
-    LOG(string.format(
-        'RNGAI: [NavalSafety] action=skip reason=%s current=(%.0f,%.0f) target=%s buffer=%s',
-        tostring(bufferPosition and 'path-failed' or 'no-buffer'),
-        platoon.Pos[1], platoon.Pos[3], tostring(target and target.UnitId or 'position'),
-        tostring(bufferPosition and string.format('(%.0f,%.0f)', bufferPosition[1], bufferPosition[3]) or 'none')
-    ))
     return false, false
 end
 
@@ -1921,7 +1829,7 @@ function ExperimentalAirTargetLocalCheckRNG(aiBrain, position, platoon, maxRange
                 unitTable.NavalUnitThreat.TotalThreat = unitTable.NavalUnitThreat.TotalThreat + unitThreat
                 unitTable.TotalSuroundingThreat = unitTable.TotalSuroundingThreat + unitThreat
                 RNGINSERT(unitTable.NavalUnitThreat.Units, {Object = unit, Distance = distance})
-            elseif unit.Blueprint.CategoriesHash.MOBILE and (unit.Blueprint.CategoriesHash.DIRECTFIRE or unit.Blueprint.CategoriesHash.DIRECTFIRE) then
+            elseif unit.Blueprint.CategoriesHash.MOBILE and (unit.Blueprint.CategoriesHash.DIRECTFIRE or unit.Blueprint.CategoriesHash.INDIRECTFIRE) then
                 unitTable.LandUnitThreat.TotalThreat = unitTable.LandUnitThreat.TotalThreat + unitThreat
                 unitTable.TotalSuroundingThreat = unitTable.TotalSuroundingThreat + unitThreat
                 RNGINSERT(unitTable.LandUnitThreat.Units, {Object = unit, Distance = distance})
@@ -2086,20 +1994,52 @@ function GenerateGridPositions(referencePosition, distanceBetweenPositions, unit
 end
 
 function GetClosestTargetByIMAP(aiBrain, platoon, position, threatType, searchFilter, avoidThreat, layer)
-    local function ViableTargetCheck(unit, unitPosition, movementLayer)
-        if movementLayer == 'Sub' then
-            movementLayer = 'Water'
-        end
-        if unit.Dead or not unit then return false end
-        if NavUtils.CanPathTo(movementLayer, unitPosition,unitPosition) then
-            return true
-        end
+    local platoonPosition = platoon.Pos or platoon:GetPlatoonPosition()
+    if not platoonPosition then
+        return false
     end
-   
-    local id=platoon.machinedata.id
+
+    local id = platoon.machinedata.id
     local threatcandidates = {}
     local enemyThreat = aiBrain:GetThreatsAroundPosition(position, 16, true, threatType)
-    local platoonWeaponRange = platoon['rngdata'].MaxPlatoonWeaponRange
+    local platoonWeaponRange = platoon['rngdata'].MaxPlatoonWeaponRange or 0
+    local movementLayer = (layer == 'Sub' and 'Water') or layer or platoon.MovementLayer
+
+    local function ViableTargetCheck(unit, unitPosition)
+        if not unit or unit.Dead then
+            return false
+        end
+        if NavUtils.CanPathTo(movementLayer, platoonPosition, unitPosition) then
+            return unitPosition
+        end
+        if movementLayer ~= 'Water' or platoonWeaponRange <= 0 then
+            return false
+        end
+
+        local weaponRangeSq = platoonWeaponRange * platoonWeaponRange
+        local waterPositions = NavUtils.GetPositionsInRadius('Water', unitPosition, platoonWeaponRange + 30, 9) or {}
+        local bestPosition
+        local bestDistanceSq
+        for _, waterPosition in waterPositions do
+            local rangeX = waterPosition[1] - unitPosition[1]
+            local rangeZ = waterPosition[3] - unitPosition[3]
+            local targetDistanceSq = rangeX * rangeX + rangeZ * rangeZ
+            if targetDistanceSq <= weaponRangeSq
+                and not aiBrain:CheckBlockingTerrain(waterPosition, unitPosition, 'low')
+                and NavUtils.CanPathTo('Water', platoonPosition, waterPosition)
+            then
+                local distanceX = waterPosition[1] - platoonPosition[1]
+                local distanceZ = waterPosition[3] - platoonPosition[3]
+                local distanceSq = distanceX * distanceX + distanceZ * distanceZ
+                if not bestDistanceSq or distanceSq < bestDistanceSq then
+                    bestPosition = waterPosition
+                    bestDistanceSq = distanceSq
+                end
+            end
+        end
+        return bestPosition or false
+    end
+
     for _, threat in enemyThreat do
         local tx = position[1] - threat[1]
         local tz = position[3] - threat[2]
@@ -2126,57 +2066,51 @@ function GetClosestTargetByIMAP(aiBrain, platoon, position, threatType, searchFi
         table.sort(threatcandidates, function(a,b ) return a.Distance < b.Distance end)
         local gameTime = GetGameTimeSeconds()
         local targetCandidates = {}
+        local targetApproachPositions = {}
+        local checkedUnits = {}
         for _, grid in threatcandidates do
             local targetUnits = aiBrain:GetUnitsAroundPoint(searchFilter, grid.Position, aiBrain.BrainIntel.IMAPConfig.OgridRadius, 'Enemy')
             if not table.empty(targetUnits) then
                 local antiThreat = aiBrain:GetThreatAtPosition(grid.Position, aiBrain.BrainIntel.IMAPConfig.Rings, true, avoidThreat)
                 for _, unit in targetUnits do
-                    if not unit.Dead then
-                        if not unit['rngdata'] then
-                            unit['rngdata'] = {}
-                        end
+                    local targetId = unit and unit.EntityId
+                    if targetId and not checkedUnits[targetId] and not unit.Dead then
+                        checkedUnits[targetId] = true
                         if not unit['rngdata'] then
                             unit['rngdata'] = {}
                         end
                         local unitData = unit['rngdata']
-                        --LOG('target found of type '..unit.UnitId)
                         local unitCats = unit.Blueprint.CategoriesHash
                         local unithealth = GetTrueHealth(unit, true)
-                        if layer == 'Sub' and not unitCats.HOVER then
+                        if not (layer == 'Sub' and unitCats.HOVER) then
                             local unitPos = unit:GetPosition()
-                            if ViableTargetCheck(unit, unitPos, layer) then
-                                if not unitData.machinepriority then unitData.machinepriority={} unitData.machinedistance={} end
-                                if not unitData.dangerupdate or not unitData.machinedanger or gameTime-unitData.dangerupdate>10 then
-                                    unitData.machinedanger=math.max(10,antiThreat)
-                                    unitData.dangerupdate=gameTime
+                            local approachPosition = ViableTargetCheck(unit, unitPos)
+                            if approachPosition then
+                                unitData.machinepriority = unitData.machinepriority or {}
+                                unitData.machinedistance = unitData.machinedistance or {}
+                                if not unitData.dangerupdate or not unitData.machinedanger or gameTime - unitData.dangerupdate > 10 then
+                                    unitData.machinedanger = math.max(10, antiThreat)
+                                    unitData.dangerupdate = gameTime
                                 end
-                                if not unitData.machinevalue then unitData.machinevalue=unit.Blueprint.Economy.BuildCostMass/unithealth end
-                                unitData.machineworth=unitData.machinevalue/unithealth
-                                unitData.machinedistance[id]=VDist3(position,unitPos)
-                                unitData.machinepriority[id]=unitData.machineworth/math.max(30,unitData.machinedistance[id])/unitData.machinedanger
-                                table.insert(targetCandidates,unit)
-                            end
-                        else
-                            local unitPos = unit:GetPosition()
-                            if ViableTargetCheck(unit, unitPos, layer) then
-                                if not unitData.machinepriority then unitData.machinepriority={} unitData.machinedistance={} end
-                                if not unitData.dangerupdate or not unitData.machinedanger or gameTime-unitData.dangerupdate>10 then
-                                    unitData.machinedanger=math.max(10,antiThreat)
-                                    unitData.dangerupdate=gameTime
+                                if not unitData.machinevalue then
+                                    unitData.machinevalue = unit.Blueprint.Economy.BuildCostMass / unithealth
                                 end
-                                if not unitData.machinevalue then unitData.machinevalue=unit.Blueprint.Economy.BuildCostMass/unithealth end
-                                unitData.machineworth=unitData.machinevalue/unithealth
-                                unitData.machinedistance[id]=VDist3(position,unitPos)
-                                unitData.machinepriority[id]=unitData.machineworth/math.max(30,unitData.machinedistance[id])/unitData.machinedanger
-                                table.insert(targetCandidates,unit)
+                                unitData.machineworth = unitData.machinevalue / unithealth
+                                unitData.machinedistance[id] = VDist3(position, unitPos)
+                                unitData.machinepriority[id] = unitData.machineworth / math.max(30, unitData.machinedistance[id]) / unitData.machinedanger
+                                targetApproachPositions[targetId] = approachPosition
+                                table.insert(targetCandidates, unit)
                             end
                         end
                     end
                 end
-                if not table.empty(targetCandidates) then
-                    return targetCandidates
-                end
             end
+        end
+        if not table.empty(targetCandidates) then
+            table.sort(targetCandidates, function(a, b)
+                return a['rngdata'].machinepriority[id] > b['rngdata'].machinepriority[id]
+            end)
+            return targetCandidates, targetApproachPositions
         end
     else
         return false
@@ -2249,7 +2183,7 @@ BuildAIDoneRNG = function(unit, params)
     end
     if unit.UnitBeingBuilt then
         local unitBeingBuilt = unit.UnitBeingBuilt
-        local locationType = unit.PlatoonHandle.PlatoonData.Construction.LocationType or unit.PlatoonHandle.LocationType
+        local locationType = unit.PlatoonHandle and (unit.PlatoonHandle.PlatoonData and unit.PlatoonHandle.PlatoonData.Construction.LocationType or unit.PlatoonHandle.LocationType)
         if locationType then
             local aiBrain = unit.Brain
             if aiBrain.BuilderManagers[locationType].EngineerManager.StructuresBeingBuilt then
@@ -2306,8 +2240,8 @@ StartBuildRNG = function(eng, unit)
     if not eng.AIPlatoonReference then return end
     --LOG("*AI DEBUG: Build done " .. unit.EntityId)
     if eng and not eng.Dead and unit and not unit.Dead then
-        local locationType = eng.PlatoonHandle.PlatoonData.Construction.LocationType or eng.PlatoonHandle.LocationType
-        local highValue = eng.PlatoonHandle.PlatoonData.Construction.HighValue or false
+        local locationType = eng.PlatoonHandle and (eng.PlatoonHandle.PlatoonData and eng.PlatoonHandle.PlatoonData.Construction.LocationType or eng.PlatoonHandle.LocationType)
+        local highValue = eng.PlatoonHandle and (eng.PlatoonHandle.PlatoonData and eng.PlatoonHandle.PlatoonData.Construction.HighValue or false)
         if locationType then
             local aiBrain = eng.Brain
             local multiplier = aiBrain.EcoManager.EcoMultiplier
@@ -2551,7 +2485,7 @@ function AIBuildAdjacencyPriorityRNG(aiBrain, builder, buildingType, whatToBuild
                 -- build near the base the engineer is part of, rather than the engineer location
                 local baseLocation = {nil, nil, nil}
                 if builder.BuildManagerData and builder.BuildManagerData.EngineerManager then
-                    baseLocation = builder.BuildManagerdata.EngineerManager.Location
+                    baseLocation = builder.BuildManagerData.EngineerManager.Location
                 end
                 --ForkThread(RNGrenderReference,template[1],unitSize.SkirtSizeX,unitSize.SkirtSizeZ)
                 local location = aiBrain:FindPlaceToBuild(buildingType, whatToBuild, template, true, builder, baseLocation[1], baseLocation[3])
@@ -2614,7 +2548,7 @@ function CanBuildOnMassMexPlatoon(aiBrain, engPos, distance)
                 if mexDistance < distance and NavUtils.CanPathTo('Amphibious', engPos, v.position) then
                     if aiBrain:CanBuildStructureAt('ueb1103', v.position) then
                         table.insert(MassMarker, {Position = v.position, Distance = mexDistance , MassSpot = v, BorderWarning = mexBorderWarn})
-                    elseif aiBrain:GetNumUnitsAroundPoint(categories.MASSEXTRACTION, v.position, 1 , 'Enemy') > 1 then
+                    elseif aiBrain:GetNumUnitsAroundPoint(categories.MASSEXTRACTION, v.position, 1 , 'Enemy') > 0 then
                         table.insert(MassMarker, {Position = v.position, Distance = mexDistance , MassSpot = v, BorderWarning = mexBorderWarn})
                     end
                 end
@@ -2740,7 +2674,7 @@ function AddToBuildQueueRNG(aiBrain, builder, whatToBuild, buildLocation, relati
     end
     local newEntry = { whatToBuild, buildLocation, relative, borderWarning }
     table.insert(builder.EngineerBuildQueue, newEntry)
-    if builder.PlatoonHandle.PlatoonData.Construction or builder.PlatoonHandle.BuilderData.Construction then
+    if builder.PlatoonHandle and (builder.PlatoonHandle.PlatoonData.Construction or builder.PlatoonHandle.BuilderData.Construction) then
         --LOG('Engineer is building high value item')
         local ALLBPS = __blueprints
         local unitBp = ALLBPS[whatToBuild]
@@ -2787,6 +2721,9 @@ function MaintainSafeDistance(platoon,unit,target, artyUnit)
     local function KiteDist(pos1,pos2,distance)
         local vec={}
         local dist=VDist3(pos1,pos2)
+        if dist <= 0.001 then
+            return {pos1[1] + distance, pos1[2], pos1[3]}
+        end
         for i,k in pos2 do
             if type(k)~='number' then continue end
             vec[i]=k+distance/dist*(pos1[i]-k)
@@ -2897,12 +2834,18 @@ end
 
 GenerateScoutVec = function(scout, targetArea)
     local vec = {0, 0, 0}
-    vec[1] = targetArea[1] - scout:GetPosition()[1]
-    vec[3] = targetArea[3] - scout:GetPosition()[3]
+    local scoutPosition = scout:GetPosition()
+    vec[1] = targetArea[1] - scoutPosition[1]
+    vec[3] = targetArea[3] - scoutPosition[3]
 
     --Normalize
-    local length = VDist2(targetArea[1], targetArea[3], scout:GetPosition()[1], scout:GetPosition()[3])
-    local norm = {vec[1]/length, 0, vec[3]/length}
+    local length = VDist2(targetArea[1], targetArea[3], scoutPosition[1], scoutPosition[3])
+    local norm
+    if length > 0.001 then
+        norm = {vec[1] / length, 0, vec[3] / length}
+    else
+        norm = {1, 0, 0}
+    end
 
     --Get negative reciprocal vector, make length of vision radius
     local dir = math.pow(-1, Random(1,2))
@@ -3000,7 +2943,7 @@ function GetBestPlatoonShieldPos(platoonUnits, shieldUnit, shieldPos, target, pr
         -- Logic for when the shield is offline
         local furthestDistanceSq = 0
         local targetPos = predefinedTargetPos or target:GetPosition()
-        local targetWeaponRange = target['rngdata'].MaxWeaponRange or 0
+        local targetWeaponRange = target['rngdata'] and target['rngdata'].MaxWeaponRange or 0
 
         -- Iterate over platoon units to find the furthest ally unit from the enemy position
         for _, unit in ipairs(platoonUnits) do
@@ -3076,7 +3019,7 @@ function GetBestPlatoonShieldPos(platoonUnits, shieldUnit, shieldPos, target, pr
     end
 
     
-    if not bestPosition[1] then
+    if not bestPosition then
         --LOG('Shield position being returned is nil')
         return nil
     else
@@ -3089,11 +3032,9 @@ function IssueNavigationMove(unit, position, forceNonNavigator, debug)
     if unit.Dead then
         return
     end
-    if not forceNonNavigator and unit.GetNavigator then
-        local navigator = unit:GetNavigator()
-        if navigator then
-            navigator:SetGoal(position)
-        end
+    local navigator = not forceNonNavigator and unit.GetNavigator and unit:GetNavigator()
+    if navigator then
+        navigator:SetGoal(position)
     else
         IssueClearCommands({unit})
         IssueMove({unit},position)
@@ -3240,7 +3181,8 @@ function GetAirRetreatLocation(aiBrain, unit)
         return false
     end
 
-    local checkedZones = {}
+    local checkedZones = { [zoneId] = true }
+    local adjacentZones = {}
     local bestRetreatZone = nil
     local lowestEnemyThreat
     local highestFriendlyAA = 0
@@ -3248,7 +3190,7 @@ function GetAirRetreatLocation(aiBrain, unit)
     -- Function to evaluate a zone for retreat
     local function evaluateZone(zone)
         local enemyThreat = zone.enemyantiairthreat or 0
-        local friendlyAA = zone.friendlyThreatAntiAir or 0
+        local friendlyAA = zone.friendlylandantiairthreat or 0
 
         -- Prefer zones with lower enemy AA threat, but favor those with friendly AA support
         if not lowestEnemyThreat or enemyThreat < lowestEnemyThreat or (enemyThreat == lowestEnemyThreat and friendlyAA > highestFriendlyAA) then
@@ -3262,26 +3204,24 @@ function GetAirRetreatLocation(aiBrain, unit)
     local currentZone = landZones[zoneId]
 
     -- First-layer search (directly connected zones)
-    if currentZone.edges and table.getn(currentZone.edges) > 0 then
-        for _, edge in currentZone.edges do
-            local adjacentZone = edge.zone
-            if adjacentZone and not checkedZones[edge.zone.id] then
-                checkedZones[edge.zone.id] = true
-                evaluateZone(adjacentZone)
-            end
+    for _, edge in ipairs(currentZone.edges or {}) do
+        local adjacentZone = edge and edge.zone
+        local adjacentZoneId = adjacentZone and adjacentZone.id
+        if adjacentZoneId and not checkedZones[adjacentZoneId] then
+            checkedZones[adjacentZoneId] = true
+            RNGINSERT(adjacentZones, adjacentZone)
+            evaluateZone(adjacentZone)
         end
     end
 
     -- Second-layer search (zones connected to adjacent zones)
-    for checkedZoneId in pairs(checkedZones) do
-        local adjZone = landZones[checkedZoneId]
-        if adjZone.edges and table.getn(adjZone.edges) > 0 then
-            for _, edge in adjZone.edges do
-                local secondLayerZone = edge.zone
-                if secondLayerZone and not checkedZones[edge.zone.id] then
-                    checkedZones[edge.zone.id] = true
-                    evaluateZone(secondLayerZone)
-                end
+    for _, adjZone in ipairs(adjacentZones) do
+        for _, edge in ipairs(adjZone.edges or {}) do
+            local secondLayerZone = edge and edge.zone
+            local secondLayerZoneId = secondLayerZone and secondLayerZone.id
+            if secondLayerZoneId and not checkedZones[secondLayerZoneId] then
+                checkedZones[secondLayerZoneId] = true
+                evaluateZone(secondLayerZone)
             end
         end
     end
@@ -3379,10 +3319,10 @@ function CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, maxTicks)
         elseif closestThreat then
             if closestThreat.timeToReach <= closestThreat.timeToFlee then
                 -- Reclaim dangerous enemy since we can't escape
-                if VDist3Sq(eng:GetPosition(), closestThreat.unit:GetPosition()) > 100 then
+                if VDist3Sq(eng:GetPosition(), closestThreat.unit:GetPosition()) <= 100 then
                     IssueClearCommands({eng})
                     IssueReclaim({eng}, closestThreat.unit)
-                    eng.rngdata.lastReclaimTarget = reclaimTarget
+                    eng.rngdata.lastReclaimTarget = closestThreat.unit
                     eng.rngdata.lastOrderTick = GetGameTick()
                 end
             else
@@ -3439,12 +3379,12 @@ GetCallBackCheck = function(unit)
     local function ACUDamageDetail(unit, instigator)
         --RNGLOG('ACU Damaged by unit '..repr(instigator.UnitId))
         if instigator and instigator.IsUnit and (not IsDestroyed(instigator)) then
+            if not unit['rngdata'] then
+                unit['rngdata'] = {}
+            end
             if instigator.Blueprint.Defense.SurfaceThreatLevel 
             and instigator.Blueprint.Defense.SurfaceThreatLevel > 0 and instigator.Blueprint.CategoriesHash.AIR
             and (not unit['rngdata'].EnemyAirPresent) then
-                if not unit['rngdata'] then
-                    unit['rngdata'] = {}
-                end
             --RNGLOG('ACU EnemyAir is now present '..instigator.UnitId)
                 unit['rngdata'].EnemyAirPresent = true
             elseif instigator.Blueprint.Defense.SubThreatLevel 
@@ -3621,7 +3561,7 @@ function AssignTransportToPool( unit, aiBrain )
     end
 
     -- if the unit is not already in the transport Pool --
-	if not unit.Dead and (not unit.PlatoonHandle ~= aiBrain.TransportPool) then
+	if not unit.Dead and (unit.PlatoonHandle ~= aiBrain.TransportPool) then
         if TransportDialog then
             LOG("*AI DEBUG TRANSPORT "..tostring(unit.PlatoonHandle.BuilderName).." Transport "..unit.EntityId.." starts assigning to Transport Pool" )
         end
@@ -3990,7 +3930,7 @@ function HasExpansionCandidate(aiBrain, label)
             if candidate.Label == label then
                 local zone = aiBrain.Zones.Land.zones[candidate.ZoneID]
                 local lastAttempt = zone and zone.lastexpansionattempt or 0
-                local factoryActive = zone and zone.BuilderManager.FactoryManager.LocationActive
+                local factoryActive = zone and zone.BuilderManager and zone.BuilderManager.FactoryManager.LocationActive
                 local engineerAvailable = zone and (not zone.engineerplatoonallocated or IsDestroyed(zone.engineerplatoonallocated))
                 local cooldownReady = lastAttempt == 0 or currentTime >= lastAttempt + 30
                 local enemyWeaponCoverage
@@ -4200,4 +4140,162 @@ function GetShieldCandidatesFromBase(aiBrain, eng, locationType, shieldMax)
         RNGINSERT(unitList, entry.Unit)
     end
     return unitList
+end
+
+--- Evaluates the 3x3 MapIntelGrid neighborhood around `pos` for remembered or live enemy threats.
+--- Returns whether `pos` is safe, a projected avoidance position when unsafe, and the accumulated threat score.
+---@param aiBrain AIBrain
+---@param pos Vector
+---@param layer string|nil   'Air', 'Water', 'Amphibious', or 'Land' (defaults to 'Land')
+---@param buffer number|nil  Extra standoff margin beyond enemy weapon range
+---@param threatThreshold number|nil Cell-level IMAP historical/current threat trigger (defaults to 5 for Air, 8 otherwise)
+---@return boolean isSafe
+---@return Vector|nil avoidPos
+---@return number totalThreat
+function GetIntelGridAvoidanceRNG(aiBrain, pos, layer, buffer, threatThreshold)
+    if not (aiBrain and pos and pos[1]) then
+        return true, nil, 0
+    end
+    local intelManager = aiBrain.IntelManager
+    if not (intelManager and intelManager.MapIntelGrid) then
+        return true, nil, 0
+    end
+
+    local gridX, gridZ = intelManager:GetIntelGrid(pos)
+    if not (gridX and gridZ) then
+        return true, nil, 0
+    end
+
+    local isAir = (layer == 'Air')
+    local isWater = (layer == 'Water')
+    local margin = buffer or (isAir and 15 or 12)
+    local minCellThreat = threatThreshold or (isAir and 5 or 8)
+    local threatKey = isAir and 'AntiAir' or (isWater and 'Naval' or 'AntiSurface')
+    local grid = intelManager.MapIntelGrid
+    local cellRadiusSq = ((intelManager.MapIntelGridSize or 32) * 0.75)
+    cellRadiusSq = cellRadiusSq * cellRadiusSq
+
+    local xMin = math.max(intelManager.MapIntelGridXMin, gridX - 1)
+    local xMax = math.min(intelManager.MapIntelGridXMax, gridX + 1)
+    local zMin = math.max(intelManager.MapIntelGridZMin, gridZ - 1)
+    local zMax = math.min(intelManager.MapIntelGridZMax, gridZ + 1)
+
+    local repulseX = 0
+    local repulseZ = 0
+    local totalThreat = 0
+    local dangerFound = false
+    local startPos = aiBrain.BrainIntel and aiBrain.BrainIntel.StartPos
+
+    local function addRepulse(dx, dz, distSq, weight)
+        if distSq > 0.001 then
+            local invDist = 1 / math.sqrt(distSq)
+            repulseX = repulseX + dx * invDist * weight
+            repulseZ = repulseZ + dz * invDist * weight
+            return
+        end
+        if startPos then
+            local sx = startPos[1] - pos[1]
+            local sz = startPos[3] - pos[3]
+            local sDistSq = sx * sx + sz * sz
+            if sDistSq > 0.001 then
+                local invS = 1 / math.sqrt(sDistSq)
+                repulseX = repulseX + sx * invS * weight
+                repulseZ = repulseZ + sz * invS * weight
+            end
+        end
+    end
+
+    for x = xMin, xMax do
+        local col = grid[x]
+        if col then
+            for z = zMin, zMax do
+                local cell = col[z]
+                if cell and cell.Enabled then
+                    local histThreat = (cell.IMAPHistoricalThreat and cell.IMAPHistoricalThreat[threatKey]) or 0
+                    local curThreat = (cell.IMAPCurrentThreat and cell.IMAPCurrentThreat[threatKey]) or 0
+                    local cellThreat = math.max(histThreat, curThreat)
+                    local deaths = cell.RecentScoutDeaths or 0
+                    totalThreat = totalThreat + cellThreat
+
+                    local unitTriggeredCell = false
+                    if cell.EnemyUnits then
+                        for _, entry in cell.EnemyUnits do
+                            if entry and entry.recent and entry.Position and not (entry.object and entry.object.Dead) then
+                                local unitThreat = 0
+                                local unitRange = 0
+                                local entryType = entry.type
+                                if isAir then
+                                    unitThreat = entry.aaThreat or 0
+                                    unitRange = entry.aaRange or 0
+                                    if unitRange == 0 and (entryType == 'aa' or entryType == 'defense_aa') then
+                                        unitRange = 45
+                                        unitThreat = math.max(unitThreat, 1)
+                                    end
+                                elseif entryType ~= 'bomber' and entryType ~= 'gunship' and entryType ~= 'fighter' then
+                                    unitThreat = (entry.surfaceThreat or 0) + (isWater and (entry.subThreat or 0) or 0)
+                                    unitRange = entry.weaponRange or 0
+                                end
+
+                                if unitThreat > 0 and unitRange > 0 then
+                                    local enemyPos = entry.Position
+                                    local dx = pos[1] - enemyPos[1]
+                                    local dz = pos[3] - enemyPos[3]
+                                    local distSq = dx * dx + dz * dz
+                                    local avoidRadius = unitRange + margin
+                                    local avoidRadiusSq = avoidRadius * avoidRadius
+
+                                    if distSq < avoidRadiusSq then
+                                        dangerFound = true
+                                        unitTriggeredCell = true
+                                        totalThreat = totalThreat + unitThreat
+                                        addRepulse(dx, dz, distSq, 1 - (distSq / avoidRadiusSq))
+                                    end
+                                end
+                            end
+                        end
+                    end
+
+                    -- Fallback to cell-level fog-of-war threat or recent scout deaths when no unit entry overlapped
+                    if not unitTriggeredCell and (cellThreat >= minCellThreat or deaths > 0) and cell.Position and cell.Position[1] then
+                        local cx = pos[1] - cell.Position[1]
+                        local cz = pos[3] - cell.Position[3]
+                        local cDistSq = cx * cx + cz * cz
+                        if (x == gridX and z == gridZ) or cDistSq < cellRadiusSq then
+                            dangerFound = true
+                            local weight = (deaths > 0) and (1 + deaths * 0.5) or 1
+                            addRepulse(cx, cz, cDistSq, weight)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if not dangerFound then
+        return true, nil, totalThreat
+    end
+
+    local magSq = repulseX * repulseX + repulseZ * repulseZ
+    if magSq <= 0.0001 and startPos then
+        repulseX = startPos[1] - pos[1]
+        repulseZ = startPos[3] - pos[3]
+        magSq = repulseX * repulseX + repulseZ * repulseZ
+    end
+    if magSq <= 0.0001 then
+        return false, nil, totalThreat
+    end
+
+    local invMag = 1 / math.sqrt(magSq)
+    local stepDist = math.max(25, margin * 2)
+    local playableArea = import('/mods/RNGAI/lua/FlowAI/framework/mapping/Mapping.lua').GetPlayableAreaRNG()
+    local minX = (playableArea and playableArea[1] or 0) + 8
+    local minZ = (playableArea and playableArea[2] or 0) + 8
+    local maxX = (playableArea and playableArea[3] or ScenarioInfo.size[1]) - 8
+    local maxZ = (playableArea and playableArea[4] or ScenarioInfo.size[2]) - 8
+
+    local avoidX = math.min(maxX, math.max(minX, pos[1] + repulseX * invMag * stepDist))
+    local avoidZ = math.min(maxZ, math.max(minZ, pos[3] + repulseZ * invMag * stepDist))
+    local avoidY = (isAir or isWater) and GetSurfaceHeight(avoidX, avoidZ) or GetTerrainHeight(avoidX, avoidZ)
+
+    return false, { avoidX, avoidY, avoidZ }, totalThreat
 end

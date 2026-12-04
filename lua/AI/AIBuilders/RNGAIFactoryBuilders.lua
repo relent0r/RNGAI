@@ -119,7 +119,7 @@ BuilderGroup {
         InstanceCount = 2,
         BuilderConditions = {
             { UCBC, 'ForcePathLimitRNG', {'LocationType', categories.FACTORY * categories.LAND, 'LAND', 2}},
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.85, 0.85 }},
+            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.90, 0.90 }},
             { UCBC, 'FactoryCapCheck', { 'LocationType', 'Land' } },
             { UCBC, 'PlayerRoleCheck', {'LocationType', 2, categories.FACTORY * categories.LAND, {'AIR', 'NAVAL'}, 1 }},
             { EBC, 'GreaterThanEconIncomeCombinedRNG',  { 0.0, 5.5 }},
@@ -179,7 +179,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'Factories', 3},
         BuilderConditions = {
             { MIBC, 'PathCheckToCurrentEnemyRNG', { 'LocationType', 'LAND' } },
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.85, 0.90 }},
+            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.90, 0.90 }},
             { UCBC, 'FactoryCapCheck', { 'LocationType', 'Land' } },
             { UCBC, 'PlayerRoleCheck', {'LocationType', 2, categories.FACTORY * categories.LAND, {'AIR'}, 1 }},
             { EBC, 'ZoneBasedFactoryToMassSupported', { 'LocationType', '<', 'Land' } },
@@ -208,7 +208,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'Factories', 3},
         BuilderConditions = {
             { MIBC, 'PathCheckToCurrentEnemyRNG', { 'LocationType', 'LAND' } },
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.85, 0.90 }},
+            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.90, 0.90 }},
             { UCBC, 'FactoryCapCheck', { 'LocationType', 'Land' } },
             { UCBC, 'PlayerRoleCheck', {'LocationType', 2, categories.FACTORY * categories.LAND, {'AIR'}, 1 }},
             { EBC, 'ZoneBasedFactoryToMassSupported', { 'LocationType', '<', 'Land' } },
@@ -330,7 +330,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'Factories', 3},
         BuilderConditions = {
             { UCBC, 'FactoryCapCheck', { 'LocationType', 'Air' } },
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.85, 1.05 }},
+            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.90, 1.05 }},
             { UCBC, 'MinimumFactoryCheckRNG', { 'LocationType', 'Air' }},
             { UCBC, 'PlayerRoleCheck', {'LocationType', 1, categories.FACTORY * categories.AIR, {'SPAM'} }},
             { UCBC, 'FactoryLessAtLocationRNG', { 'LocationType', 3, categories.FACTORY * categories.AIR }},
@@ -360,7 +360,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'Factories', 3},
         BuilderConditions = {
             { UCBC, 'FactoryCapCheck', { 'LocationType', 'Air' } },
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.85, 1.2 }},
+            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.90, 1.2 }},
             { UCBC, 'MinimumFactoryCheckRNG', { 'LocationType', 'Air'}},
             { UCBC, 'FactoryLessAtLocationRNG', { 'LocationType', 1, categories.FACTORY * categories.AIR * categories.TECH3 - categories.SUPPORTFACTORY }},
             { EBC, 'ZoneBasedFactoryToMassSupported', { 'LocationType', '<', 'Air' } },
@@ -387,7 +387,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'Factories', 3},
         BuilderConditions = {
             { UCBC, 'FactoryCapCheck', { 'LocationType', 'Air' } },
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.85, 1.2 }},
+            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.90, 1.2 }},
             { UCBC, 'MinimumFactoryCheckRNG', { 'LocationType', 'Air'}},
             { EBC, 'ZoneBasedFactoryToMassSupported', { 'LocationType', '<', 'Air' } },
             { UCBC, 'UnitCapCheckLess', { .95 } },
