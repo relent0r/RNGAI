@@ -946,7 +946,7 @@ function IsZoneInAlert(aiBrain, zoneId)
 end
 
 -- Helper for avoiding point defenses when looking for targets
-function IsPathClippingPd(startPos, endPos, defenseTargets, defenseCount)
+function IsPathClippingPd(startPos, endPos, defenseTargets, defenseCount, targetUnit)
     if defenseCount == 0 then return false end
     
     local startX, startZ = startPos[1], startPos[3]
@@ -964,7 +964,7 @@ function IsPathClippingPd(startPos, endPos, defenseTargets, defenseCount)
         local pdRadiusSq = pd.radiusSq
         local pdPos = pd.position
         
-        if pdRadiusSq then
+        if pdRadiusSq and pd.unit ~= targetUnit then
             local ux = pdPos[1] - startX
             local uz = pdPos[3] - startZ
             local t = (ux * dx + uz * dz) * invLenSq
@@ -999,10 +999,12 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
     local cdrHealth = cdr.Health or 10000
     local maxRangeSquared = maxRange * maxRange
     local defenseCount = 0
+    local pathDefenseCount = 0
     local mobileTargets = {}
     local structureTargets = {}
     local enemyACUTargets = {}
     local defenseTargets = {} 
+    local pathDefenseTargets = {}
     local oportunisticTargets = {}
     
     -- Performance Cap: Never search larger than 384 to prevent engine stutter
@@ -1131,16 +1133,18 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                 if target.EntityId then mobileTargets[target.EntityId] = targetData end
             elseif cats.STRUCTURE then
                 local isMex = cats.MASSEXTRACTION
-                if rawDist < 14400 and cats.DEFENSE and (cats.DIRECTFIRE or cats.INDIRECTFIRE) and not cats.ANTIAIR then
-                    if cats.DIRECTFIRE then
-                        local pdRadius = StateUtils.GetUnitMaxWeaponRange(target)
-                        if not pdRadius then
-                            pdRadius = 26
-                            if cats.TECH2 then pdRadius = 50 elseif cats.TECH3 then pdRadius = 40 end
-                        end
-                        targetData.radiusSq = (pdRadius + 3) * (pdRadius + 3)
-                        targetData.surfaceThreat = targetBp.Defense.SurfaceThreatLevel
+                if cats.DEFENSE and cats.DIRECTFIRE and not cats.ANTIAIR then
+                    local pdRadius = StateUtils.GetUnitMaxWeaponRange(target)
+                    if not pdRadius then
+                        pdRadius = 26
+                        if cats.TECH2 then pdRadius = 50 elseif cats.TECH3 then pdRadius = 40 end
                     end
+                    targetData.radiusSq = (pdRadius + 3) * (pdRadius + 3)
+                    targetData.surfaceThreat = targetBp.Defense.SurfaceThreatLevel
+                    pathDefenseCount = pathDefenseCount + 1
+                    table.insert(pathDefenseTargets, targetData)
+                end
+                if rawDist < 14400 and cats.DEFENSE and (cats.DIRECTFIRE or cats.INDIRECTFIRE) and not cats.ANTIAIR then
                     defenseCount = defenseCount + 1
                     table.insert(defenseTargets, targetData)
                 end
@@ -1171,7 +1175,8 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
         for _, v in targetList do 
             if checkPathing then
                 -- Runs regardless of defendingBase status
-                if IsPathClippingPd(cdrPos, v.position, defenseTargets, defenseCount) then
+                local pathClipped = IsPathClippingPd(cdrPos, v.position, pathDefenseTargets, pathDefenseCount, v.unit)
+                if pathClipped then
                     v.pathClipped = true
                     if cdrHealth > 4000 then
                         v.score = v.score * 3.5
@@ -1197,7 +1202,20 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                 v.allowedThreat = v.allowedThreat * 1.5 
             end
 
-            if surfaceThreat < v.allowedThreat or v.distance < 2500 or acuDistanceToBase < 6400 then
+            local targetCats = v.unit.Blueprint.CategoriesHash
+            local isDirectFireDefense = targetCats.DEFENSE and targetCats.DIRECTFIRE and not targetCats.ANTIAIR
+            local targetDefenseThreat = 0
+            if isDirectFireDefense then
+                targetDefenseThreat = v.surfaceThreat or v.unit.Blueprint.Defense.SurfaceThreatLevel or 0
+            end
+            local assessedThreat = math.max(surfaceThreat, targetDefenseThreat)
+            local threatGatePass = assessedThreat < v.allowedThreat or (not isDirectFireDefense and (v.distance < 2500 or acuDistanceToBase < 6400))
+
+            if v.pathClipped then
+                threatGatePass = false
+            end
+
+            if threatGatePass then
                 
                 if checkPathing then
                     -- Layer Check
@@ -1268,7 +1286,7 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                     validTarget = true
                 end
             else
-                highThreat = highThreat + surfaceThreat
+                highThreat = highThreat + assessedThreat
             end
             
             if validTarget then
@@ -1397,6 +1415,9 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                 if zoneThreat > safeThreatThreshold then 
                     continue 
                 end
+                if IsPathClippingPd(cdrPos, cPos, pathDefenseTargets, pathDefenseCount) then
+                    continue
+                end
 
                 -- ISOLATION CHECK:
                 -- Don't move into a zone with terrible team control if it also has threat.
@@ -1486,10 +1507,10 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
             aiBrain.ACUSupport.Supported = true
             aiBrain.ACUSupport.TargetPosition = rTargetPos
         end
-        return returnTarget, returnAcu, highThreat, closestDistance, closestTarget, closestTargetPosition, defenseTargets, defenseCount, acuInTrouble
+        return returnTarget, returnAcu, highThreat, closestDistance, closestTarget, closestTargetPosition, defenseTargets, defenseCount, acuInTrouble, pathDefenseTargets, pathDefenseCount
     end
 
-    return returnTarget, returnAcu, highThreat, closestDistance, closestTarget, closestTargetPosition, defenseTargets, defenseCount, acuInTrouble
+    return returnTarget, returnAcu, highThreat, closestDistance, closestTarget, closestTargetPosition, defenseTargets, defenseCount, acuInTrouble, pathDefenseTargets, pathDefenseCount
 end
 
 function ValidateACUEngagementRisk(aiBrain, cdr, target, targetPos, enemyThreat, defenseTargets)
@@ -7591,6 +7612,7 @@ GetNukeStrikePositionRNG = function(aiBrain, maxMissiles, smlLaunchers, experime
     local smdRadius
     local experimentalLauncherAvailable = false
     local gameTime = GetGameTimeSeconds()
+    local overwhelmSmdDefense = maxMissiles >= 4
     for _, sml in smlLaunchers do
         if sml.Launcher and not sml.Launcher.Dead then
             local smlMissileCost, smlMissileRadius = GetMissileDetails(ALLBPS, sml.Launcher.UnitId)
@@ -7638,7 +7660,7 @@ GetNukeStrikePositionRNG = function(aiBrain, maxMissiles, smlLaunchers, experime
     local acuTargetPositions = {}
     for k, v in aiBrain.EnemyIntel.ACU do
         if (not v.Unit.Dead) and (not v.Ally) and v.HP ~= 0 and v.LastSpotted ~= 0 then
-            if HaveUnitVisual(aiBrain, v.Unit, true) and (not FindSMDAtPosition(v.Position, knownSMDUnits, smdRadius) or experimentalLauncherAvailable)  then
+            if HaveUnitVisual(aiBrain, v.Unit, true) and (not FindSMDAtPosition(v.Position, knownSMDUnits, smdRadius) or experimentalLauncherAvailable or overwhelmSmdDefense)  then
                 RNGINSERT(acuTargetPositions, v.Position)
             end
         end
@@ -7653,7 +7675,7 @@ GetNukeStrikePositionRNG = function(aiBrain, maxMissiles, smlLaunchers, experime
         for _, pos in acuTargetPositions do
             for _, v in smlLaunchers do
                 local antiNukes = FindSMDBetweenPositions(v.Launcher:GetPosition(), pos, knownSMDUnits, smdRadius, 45)
-                if antiNukes < 1 or experimentalLauncherAvailable then
+                if not antiNukes or experimentalLauncherAvailable or overwhelmSmdDefense then
                     targetFound = true
                     --LOG('Adding firing position for acu')
                     RNGINSERT(targetShortList, { threat = 10000, position = pos, massvalue = 0, ACU=true })
@@ -7703,7 +7725,7 @@ GetNukeStrikePositionRNG = function(aiBrain, maxMissiles, smlLaunchers, experime
             for iz, offsetZ in lookAroundTable do
                 local searchPos = {finalTarget.position[1] + offsetX*squareRadius, 0, finalTarget.position[3]+offsetZ*squareRadius}
                 local smdPresent, _ = FindSMDAtPosition(searchPos, knownSMDUnits, smdRadius)
-                if not smdPresent or experimentalLauncherAvailable then
+                if not smdPresent or experimentalLauncherAvailable or overwhelmSmdDefense then
                     --LOG('No SMD at position '..repr(searchPos))
                     local unitsAtLocation = aiBrain:GetUnitsAroundPoint(categories.STRUCTURE, searchPos, missileRadius, 'Enemy')
                     local currentValue = 0
@@ -7734,7 +7756,7 @@ GetNukeStrikePositionRNG = function(aiBrain, maxMissiles, smlLaunchers, experime
                                 if not experimental then
                                     smdBetweenPos, smd = FindSMDBetweenPositions(v.Launcher:GetPosition(), searchPos, knownSMDUnits, smdRadius, 45)
                                 end
-                                if not smdBetweenPos or experimentalLauncherAvailable then
+                                if not smdBetweenPos or experimentalLauncherAvailable or overwhelmSmdDefense then
                                     --LOG('No SMD between positions for target pos '..repr(searchPos))
                                     --LOG('Adding firing position for searchtargetarea')
                                     --LOG('SMD positions known '..repr(knownSMDUnits))

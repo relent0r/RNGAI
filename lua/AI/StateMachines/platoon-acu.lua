@@ -307,9 +307,14 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                             end
                         end
                     end
-                    local target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk = RUtils.AIAdvancedFindACUTargetRNG(brain, cdr)
+                    local target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk, pathDefenseTargets, pathDefenseCount = RUtils.AIAdvancedFindACUTargetRNG(brain, cdr)
                     local targetSearchRange = cdr.MaxBaseRange
-                    if closestThreatUnit then
+                    local closestThreatPathClipped = false
+                    local closestThreatIsDirectFireDefense = closestThreatUnit and closestThreatUnit.Blueprint.CategoriesHash.DEFENSE and closestThreatUnit.Blueprint.CategoriesHash.DIRECTFIRE and not closestThreatUnit.Blueprint.CategoriesHash.ANTIAIR
+                    if closestThreatUnit and pathDefenseCount and pathDefenseCount > 0 then
+                        closestThreatPathClipped = RUtils.IsPathClippingPd(cdr.Position, closestThreatUnit:GetPosition(), pathDefenseTargets, pathDefenseCount, closestThreatUnit)
+                    end
+                    if closestThreatUnit and not closestThreatPathClipped and (not closestThreatIsDirectFireDefense or target == closestThreatUnit) then
                         self.BuilderData = {
                             AttackTarget = closestThreatUnit,
                             Position = closestThreatUnit:GetPosition(), 
@@ -327,28 +332,33 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                         return
                     elseif not target and closestUnitPosition and closestThreatDistance < (targetSearchRange * targetSearchRange) then
                         local ignoreTarget = false
-                        if defenseCount > 0 then
-                            if RUtils.IsPathClippingPd(cdr.Position, closestUnitPosition, defenseTargets, defenseCount) then
+                        local pathClipped = false
+                        if pathDefenseCount and pathDefenseCount > 0 then
+                            pathClipped = RUtils.IsPathClippingPd(cdr.Position, closestUnitPosition, pathDefenseTargets, pathDefenseCount)
+                            if pathClipped then
+                                ignoreTarget = true
+                            end
+                        end
+                        local positionThreat = false
+                        if not ignoreTarget then
+                            positionThreat = GetThreatAtPosition(brain, closestUnitPosition, brain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') or 0
+                            if positionThreat > cdr.ThreatLimit * 1.5 then
                                 ignoreTarget = true
                             end
                         end
                         if not ignoreTarget then
-                            local posThreat = GetThreatAtPosition(brain, closestUnitPosition, brain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') or 0
-                            if posThreat > cdr.ThreatLimit * 1.5 then
-                                ignoreTarget = true
-                            end
-                        end
-                        self.BuilderData = {
-                            Position = closestUnitPosition,
-                            CutOff = 625,
-                            Retreat = false,
-                            ShortNavigation = true
+                            self.BuilderData = {
+                                Position = closestUnitPosition,
+                                CutOff = 625,
+                                Retreat = false,
+                                ShortNavigation = true
 
-                        }
-                        self:LogDebug(string.format('No target but we have a closest unit position'))
-                        --LOG('No target but we have a closest unit position')
-                        self:ChangeState(self.Navigating)
-                        return
+                            }
+                            self:LogDebug(string.format('No target but we have a closest unit position'))
+                            --LOG('No target but we have a closest unit position')
+                            self:ChangeState(self.Navigating)
+                            return
+                        end
                     end
                 end
                 self:LogDebug(string.format('cdr has low confidence '..tostring(cdr.Confidence)))
@@ -792,7 +802,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
             if numUnits > 0 then
                 self:LogDebug(string.format('numUnits > 1 '..tostring(numUnits)..'enemy threat is '..tostring(cdr.CurrentEnemyThreat)..' friendly threat is '..tostring(cdr.CurrentFriendlyThreat)))
                 self:LogDebug(string.format(' friendly inner circle '..tostring(cdr.CurrentFriendlyInnerCircle)..' enemy inner circle '..tostring(cdr.CurrentEnemyInnerCircle)))
-                local target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets
+                local target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk, pathDefenseTargets, pathDefenseCount
                 cdr.Combat = true
                 if (not cdr.SuicideMode and cdr.DistanceToHome > maxBaseRange and (not cdr:IsUnitState('Building'))) and not self.BuilderData.DefendExpansion or ((cdr.PositionStatus == 'Hostile' and cdr.Caution) and cdr.DistanceToHome > 2500) then
                     self:LogDebug(string.format('OverCharge running but ACU is beyond its MaxBaseRange '..tostring(cdr.MaxBaseRange)..' property or in caution and enemy territory'))
@@ -858,10 +868,10 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 if not cdr.SuicideMode then
                     if self.BuilderData.DefendExpansion then
                         ----self:LogDebug(string.format('Defend expansion looking for target'))
-                        target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk = RUtils.AIAdvancedFindACUTargetRNG(brain, cdr, nil, nil, 80, self.BuilderData.Position)
+                        target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk, pathDefenseTargets, pathDefenseCount = RUtils.AIAdvancedFindACUTargetRNG(brain, cdr, nil, nil, 80, self.BuilderData.Position)
                     else
                         self:LogDebug(string.format('Look for normal target'))
-                        target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk = RUtils.AIAdvancedFindACUTargetRNG(brain, cdr)
+                        target, acuTarget, highThreatCount, closestThreatDistance, closestThreatUnit, closestUnitPosition, defenseTargets, defenseCount, acuRisk, pathDefenseTargets, pathDefenseCount = RUtils.AIAdvancedFindACUTargetRNG(brain, cdr)
                     end
                 elseif cdr.SuicideMode then
                     self:LogDebug(string.format('Are we in suicide mode?'))
@@ -878,7 +888,12 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     ----self:LogDebug(string.format('Have target but we are in phase 3 and target is in hostile territory cancel'))
                     target = false
                 end
-                if closestThreatUnit and acuRisk then
+                local closestThreatPathClipped = false
+                local closestThreatIsDirectFireDefense = closestThreatUnit and closestThreatUnit.Blueprint.CategoriesHash.DEFENSE and closestThreatUnit.Blueprint.CategoriesHash.DIRECTFIRE and not closestThreatUnit.Blueprint.CategoriesHash.ANTIAIR
+                if closestThreatUnit and pathDefenseCount and pathDefenseCount > 0 then
+                    closestThreatPathClipped = RUtils.IsPathClippingPd(cdr.Position, closestThreatUnit:GetPosition(), pathDefenseTargets, pathDefenseCount, closestThreatUnit)
+                end
+                if closestThreatUnit and acuRisk and not closestThreatPathClipped and (not closestThreatIsDirectFireDefense or target == closestThreatUnit) then
                     --LOG('ACU Risk, we should be attack retreating')
                     self.BuilderData = {
                         AttackTarget = closestThreatUnit,
@@ -887,7 +902,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     self:ChangeState(self.AttackRetreat)
                     return
                 end
-                if not target and closestThreatDistance and closestThreatDistance < 1600 and closestThreatUnit and not IsDestroyed(closestThreatUnit) then
+                if not target and closestThreatDistance and closestThreatDistance < 1600 and closestThreatUnit and not IsDestroyed(closestThreatUnit) and not closestThreatPathClipped and not closestThreatIsDirectFireDefense then
                     --RNGLOG('No Target Found due to high threat, closestThreatDistance is below 1225 so we will attack that ')
                     self:LogDebug(string.format('No Target Found but we have a close threat unit '..tostring(closestThreatUnit.UnitId)))
                     if self.BuilderData.DefendExpansion then
@@ -973,7 +988,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 if target and not IsDestroyed(target) then
                     if self.BuilderData.DefendExpansion then
                         self.BuilderData = {
-                            AttackTarget = closestThreatUnit,
+                            AttackTarget = target,
                             ACUTarget    = acuTarget,
                             DefendExpansion = true,
                             Position = self.BuilderData.Position, 
@@ -1031,14 +1046,17 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     return
                 elseif not target and closestUnitPosition and closestThreatDistance < (targetSearchRange * targetSearchRange) then
                     local ignoreTarget = false
-                    if defenseCount > 0 then
-                        if RUtils.IsPathClippingPd(cdr.Position, closestUnitPosition, defenseTargets, defenseCount) then
+                    local pathClipped = false
+                    if pathDefenseCount and pathDefenseCount > 0 then
+                        pathClipped = RUtils.IsPathClippingPd(cdr.Position, closestUnitPosition, pathDefenseTargets, pathDefenseCount)
+                        if pathClipped then
                             ignoreTarget = true
                         end
                     end
+                    local positionThreat = false
                     if not ignoreTarget then
-                        local posThreat = GetThreatAtPosition(brain, closestUnitPosition, brain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') or 0
-                        if posThreat > cdr.ThreatLimit * 1.5 then
+                        positionThreat = GetThreatAtPosition(brain, closestUnitPosition, brain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') or 0
+                        if positionThreat > cdr.ThreatLimit * 1.5 then
                             ignoreTarget = true
                         end
                     end

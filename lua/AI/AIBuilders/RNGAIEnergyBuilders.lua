@@ -474,7 +474,8 @@ BuilderGroup {
         BuilderConditions = {
             { MIBC, 'GreaterThanGameTimeRNG', { 240 } },
             { UCBC, 'HaveLessThanUnitsWithCategory', { 1, categories.ENERGYSTORAGE }},
-            { EBC, 'GreaterThanEconEfficiencyCombinedRNG', { 0.8, 0.8 }},
+            { EBC, 'GreaterThanMassStorageOrEfficiency', { 250, 0.8 }},
+            { EBC, 'GreaterThanEnergyEfficiencyOverTimeRNG', { 0.8 }},
             { UCBC, 'UnitCapCheckLess', { .95 } },
         },
         BuilderType = 'Any',
