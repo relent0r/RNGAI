@@ -393,7 +393,8 @@ BuilderGroup {
             --{ SeaAttackCondition, { 'LocationType', 20 } },
         },
         BuilderData = {
-            StateMachine = 'NavalCombat'
+            StateMachine = 'NavalCombat',
+            LocationType = 'LocationType',
         },
     },
 }
@@ -412,6 +413,7 @@ BuilderGroup {
             },
         BuilderData = {
             StateMachine = 'NavalZoneControl',
+            LocationType = 'LocationType',
             MarkerType = 'Mass',            
             WaterOnly = true,
             MoveFirst = 'Random',
@@ -450,6 +452,7 @@ BuilderGroup {
             },
         BuilderData = {
             StateMachine = 'NavalZoneControl',
+            LocationType = 'LocationType',
             MarkerType = 'Mass',            
             FrigateRaid = true,
             WaterOnly = false,

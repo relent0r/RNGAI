@@ -536,7 +536,7 @@ AIBrain = Class(RNGAIBrainClass) {
                     self.DefaultProductionRatios['Air'] = 0.40
                     self.DefaultProductionRatios['Naval'] = 0.25
                 end
-            elseif self.BrainIntel.PlayerRole.SpamPlayer then
+            elseif self.BrainIntel.PlayerRole.SpamPlayer or self.BrainIntel.PlayerRole.EarlyGame1v1 then
                 if self.MapWaterRatio < 0.10 then
                     self.DefaultProductionRatios['Land'] = 0.70
                     self.DefaultProductionRatios['Air'] = 0.25
@@ -604,7 +604,7 @@ AIBrain = Class(RNGAIBrainClass) {
                     self.DefaultProductionRatios['Air'] = 0.40
                     self.DefaultProductionRatios['Naval'] = 0.25
                 end
-            elseif self.BrainIntel.PlayerRole.SpamPlayer then
+            elseif self.BrainIntel.PlayerRole.SpamPlayer or self.BrainIntel.PlayerRole.EarlyGame1v1 then
                 if self.MapWaterRatio < 0.10 then
                     self.DefaultProductionRatios['Land'] = 0.7
                     self.DefaultProductionRatios['Air'] = 0.25
@@ -673,7 +673,7 @@ AIBrain = Class(RNGAIBrainClass) {
                     self.DefaultProductionRatios['Air'] = 0.40
                     self.DefaultProductionRatios['Naval'] = 0.25
                 end
-            elseif self.BrainIntel.PlayerRole.SpamPlayer then
+            elseif self.BrainIntel.PlayerRole.SpamPlayer or self.BrainIntel.PlayerRole.EarlyGame1v1 then
                 if self.MapWaterRatio < 0.10 then
                     self.DefaultProductionRatios['Land'] = 0.8
                     self.DefaultProductionRatios['Air'] = 0.2
@@ -1716,7 +1716,8 @@ AIBrain = Class(RNGAIBrainClass) {
             AirPlayer = false,
             NavalPlayer = false,
             ExperimentalPlayer = false,
-            SpamPlayer = false
+            SpamPlayer = false,
+            EarlyGame1v1 = false
         }
         self.BrainIntel.PlayerStrategy = {
             T3AirRush = false
@@ -7856,7 +7857,7 @@ AIBrain = Class(RNGAIBrainClass) {
 
             local currentBias =
                 (brainIntel.PlayerRole.AirPlayer and cfg.biases.Air)
-                or (brainIntel.PlayerRole.SpamPlayer and cfg.biases.Land)
+                or ((brainIntel.PlayerRole.SpamPlayer or brainIntel.PlayerRole.EarlyGame1v1) and cfg.biases.Land)
                 or (isNavalMap and cfg.biases.Naval)
                 or ((self.EnemyIntel and self.EnemyIntel.ChokeFlag) and cfg.biases.ChokePoint)
                 or cfg.biases.Default
@@ -7945,7 +7946,7 @@ AIBrain = Class(RNGAIBrainClass) {
             local minAllocation = cfg.minAllocation
             local maxShiftLandRatio, maxShiftAirRatio, maxShiftNavalRatio = cfg.maxShiftLandDefault, cfg.maxShiftAirDefault, cfg.maxShiftNavalDefault
 
-            if brainIntel.PlayerRole.SpamPlayer then
+            if brainIntel.PlayerRole.SpamPlayer or brainIntel.PlayerRole.EarlyGame1v1 then
                 maxShiftLandRatio = cfg.maxShiftLandSpam
                 economyUpgradeSpend = cfg.spamEconomyUpgradeSpend
                 engineerAssistRatio = cfg.spamEngineerAssistRatio
@@ -8007,7 +8008,8 @@ AIBrain = Class(RNGAIBrainClass) {
             local navalTotalThreat = math.max(1, (enemyThreat.Naval or 0)   + (myThreat.NavalNow or 0)   + (myThreat.AllyNavalThreat or 0))
 
             local desiredLand, desiredAir, desiredNaval = 0, 0, 0
-            local navalRoleExcluded = brainIntel.PlayerRole.AirPlayer or brainIntel.PlayerRole.SpamPlayer
+            local navalRoleExcluded = brainIntel.PlayerRole.AirPlayer
+                or brainIntel.PlayerRole.SpamPlayer or brainIntel.PlayerRole.EarlyGame1v1
             local navalZoneShift, navalGapShift = 0, 0
 
             if hasLandProduction then
@@ -8164,7 +8166,8 @@ AIBrain = Class(RNGAIBrainClass) {
             local trendNorm   = clamp(cfg.trendNormOffset + safeDiv(massTrend, math.max(1, totalIncome), 0) * cfg.trendNormFactor, 0, 1)
 
             local ecoWeight = cfg.ecoBaseWeight + (cfg.ecoPhaseWeight * phaseNorm) + (cfg.ecoTrendWeight * trendNorm) + (cfg.ecoExpansionWeight * expansionPressure)
-            if self.EcoManager and self.EcoManager.TacticalGreedAllowed and not brainIntel.PlayerRole.SpamPlayer then
+            if self.EcoManager and self.EcoManager.TacticalGreedAllowed
+                and not (brainIntel.PlayerRole.SpamPlayer or brainIntel.PlayerRole.EarlyGame1v1) then
                 ecoWeight = ecoWeight * cfg.tacticalGreedMultiplier
             end
             local assistWeight = cfg.assistBaseWeight + (cfg.assistPressureWeight * combinedPressure)

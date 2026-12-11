@@ -3572,7 +3572,7 @@ IntelManager = Class {
                             if not alreadySelected then
                                 aiBrain.BrainIntel.PlayerRole.SpamPlayer = true
                                 RNGAIGLOBALS.PlayerRoles[teamReference][selfIndex] = 'SpamPlayer'
-                                self:ForkThread(self.SpamTriggerDurationThread, 420)
+                                self:ForkThread(self.SpamTriggerDurationThread, 420, 'SpamPlayer')
                                 return
                             end
                         end
@@ -3581,7 +3581,9 @@ IntelManager = Class {
             else
                 --LOG("Team is tightly packed; no real spread.")
             end
-            if not aiBrain.BrainIntel.PlayerRole.AirPlayer and not aiBrain.BrainIntel.PlayerRole.SpamPlayer
+            if not aiBrain.BrainIntel.PlayerRole.AirPlayer
+                and not aiBrain.BrainIntel.PlayerRole.SpamPlayer
+                and not aiBrain.BrainIntel.PlayerRole.EarlyGame1v1
                 and aiBrain.BrainIntel.NavalBaseLabels and aiBrain.BrainIntel.NavalBaseLabelCount > 0 then
                 local navalRestricted = false
                 if not table.empty(ScenarioInfo.Options.RestrictedCategories) then
@@ -3659,18 +3661,20 @@ IntelManager = Class {
                 local EnemyIndex = aiBrain:GetCurrentEnemy():GetArmyIndex()
                 local OwnIndex = aiBrain:GetArmyIndex()
                 if aiBrain.CanPathToEnemyRNG[OwnIndex][EnemyIndex]['MAIN'] == 'LAND' and aiBrain.EnemyIntel.EnemyStartLocations[EnemyIndex].Distance < 348100 then
-                    if not aiBrain.BrainIntel.PlayerRole.ExperimentalPlayer and not aiBrain.BrainIntel.PlayerRole.AirPlayer then
-                        aiBrain.BrainIntel.PlayerRole.SpamPlayer = true
-                        RNGAIGLOBALS.PlayerRoles[teamReference][selfIndex] = 'SpamPlayer'
-                        self:ForkThread(self.SpamTriggerDurationThread, 360)
+                    if not aiBrain.BrainIntel.PlayerRole.ExperimentalPlayer and not aiBrain.BrainIntel.PlayerRole.AirPlayer
+                        and not aiBrain.BrainIntel.PlayerRole.EarlyGame1v1 then
+                        aiBrain.BrainIntel.PlayerRole.EarlyGame1v1 = true
+                        RNGAIGLOBALS.PlayerRoles[teamReference][selfIndex] = 'EarlyGame1v1'
+                        aiBrain:EvaluateDefaultProductionRatios()
+                        self:ForkThread(self.SpamTriggerDurationThread, 360, 'EarlyGame1v1')
                     end
                 end
             end
         end
     end,
 
-    SpamTriggerDurationThread = function(self, timer)
-        -- This function just runs a timed thread for a more spammy approach with some bail outs along the way.
+    SpamTriggerDurationThread = function(self, timer, roleName)
+        -- Clear the temporary player role after its configured duration.
         local aiBrain = self.Brain
         local cancelSpam = false
         local startTime = GetGameTimeSeconds()
@@ -3680,7 +3684,7 @@ IntelManager = Class {
                 cancelSpam = true
             end
         end
-        aiBrain.BrainIntel.PlayerRole.SpamPlayer = false
+        aiBrain.BrainIntel.PlayerRole[roleName] = false
         aiBrain:EvaluateDefaultProductionRatios()
     end,
 
@@ -3719,6 +3723,8 @@ IntelManager = Class {
             local intelCoverage = 0
             local mapOwnership = 0
             local mustScoutPresent = false
+            local mustScoutGridCount = 0
+            local recentScoutDeaths = 0
             local coveredByRadarCount = 0
             local playableArea = import('/mods/RNGAI/lua/FlowAI/framework/mapping/Mapping.lua').GetPlayableAreaRNG()        
             local realMapSizeX = playableArea[3] - playableArea[1]
@@ -3737,6 +3743,7 @@ IntelManager = Class {
                             --RNGLOG('mustScoutPresent in '..i..k)
                             --RNGLOG(repr(cell))
                             mustScoutPresent = true
+                            mustScoutGridCount = mustScoutGridCount + 1
                         end
                         if cell.RecentScoutDeaths > 0 and cell.RecentScoutDeathTime then
                             if time - cell.RecentScoutDeathTime > 240 then
@@ -3745,6 +3752,7 @@ IntelManager = Class {
                                 cell.RecentScoutDeathTime = 0
                             end
                         end
+                        recentScoutDeaths = recentScoutDeaths + (cell.RecentScoutDeaths or 0)
                         if cell.Enabled and not cell.Water then
                             cell.TimeScouted = time - cell.LastScouted
                             if cell.IntelCoverage or (cell.ScoutPriority > 0 and cell.TimeScouted ~= 0 and cell.TimeScouted < 120) then
@@ -3753,7 +3761,7 @@ IntelManager = Class {
                         end
                         local unitsToRemove = {}
                         if not table.empty(cell.EnemyUnits) then
-                            for c,b in cell.EnemyUnits do
+                            for c, b in cell.EnemyUnits do
                                 if (b.object and b.object.Dead) then
                                     table.insert(unitsToRemove, c)
                                 elseif time-b.time>120 or (time-b.time>15 and GetNumUnitsAroundPoint(aiBrain,categories.MOBILE,b.Position,20,'Ally')>3) then
@@ -3851,13 +3859,17 @@ IntelManager = Class {
             local radarCoverageDeficiency = 1.0 - radarCoverageRatio
             local stealthDetected = (self.EnemyIntel and self.EnemyIntel.StealthUnitsDetected) or false
             local stealthMultiplier = stealthDetected and 1.5 or 1.0
-            local airScoutDemand
-            if mustScoutPresent then
-                airScoutDemand = recommendedAirScouts
-            else
-                airScoutDemand = math.ceil(recommendedAirScouts * radarCoverageDeficiency * stealthMultiplier)
+            local coverageDemand = math.ceil(recommendedAirScouts * radarCoverageDeficiency * stealthMultiplier)
+            local mustScoutDemand = math.min(recommendedAirScouts, mustScoutGridCount)
+            local requestedScoutDemand = math.max(coverageDemand, mustScoutDemand)
+            local lastScoutDeathAge = self.LastAirScoutDeathTime
+                and GetGameTimeSeconds() - self.LastAirScoutDeathTime or -1
+            local scoutLossPenalty = math.min(0.75, recentScoutDeaths * 0.05)
+            if recentScoutDeaths >= 3 and lastScoutDeathAge >= 0 and lastScoutDeathAge <= 240
+                and self.LastAirScoutLifetime and self.LastAirScoutLifetime < 60 then
+                scoutLossPenalty = math.max(scoutLossPenalty, 0.5)
             end
-            airScoutDemand = math.max(1, airScoutDemand)
+            local airScoutDemand = math.ceil(requestedScoutDemand * (1 - scoutLossPenalty))
             if self.amanager.Demand.Air.T1.scout then
                 self.amanager.Demand.Air.T1.scout = airScoutDemand
             end
@@ -5968,11 +5980,12 @@ IntelManager = Class {
                 fmgr.NoStoragePriority = false
             end
             local tacticalFactor = 1.0
-            local isSpamPlayer = aiBrain.BrainIntel.PlayerRole.SpamPlayer
+            local isLandFocusedRole = aiBrain.BrainIntel.PlayerRole.SpamPlayer
+                or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1
             if (fmgr.ZoneThreatAssignment or 0) > 0 then
-                local minFactor = isSpamPlayer and 0.5 or 0.1
+                local minFactor = isLandFocusedRole and 0.5 or 0.1
                 tacticalFactor = math.max(minFactor, math.min(fmgr.ZoneThreatAssignment / 10.0, 1.0))
-            elseif not isSpamPlayer and fmgr.SecurityDepth >= 2 and fmgr.PathSecurity > 2.0 then
+            elseif not isLandFocusedRole and fmgr.SecurityDepth >= 2 and fmgr.PathSecurity > 2.0 then
                 tacticalFactor = 0.4
             end
             fmgr.ProductionModifier = modifier * tacticalFactor
@@ -6468,6 +6481,12 @@ function RecordUnitDeath(targetUnit, type)
     local im = GetIntelManager(targetUnit:GetAIBrain())
     if type == 'SCOUT' then
         local gameTime = GetGameTimeSeconds()
+        local rngdata = targetUnit['rngdata']
+        if rngdata and rngdata.AirScoutStartedAt then
+            im.LastAirScoutLifetime = math.max(0, gameTime - rngdata.AirScoutStartedAt)
+            im.LastAirScoutDeathTime = gameTime
+            rngdata.AirScoutStartedAt = nil
+        end
         local gridXID, gridZID = im:GetIntelGrid(targetUnit:GetPosition())
         if im.MapIntelGrid[gridXID][gridZID].RecentScoutDeaths then
             im.MapIntelGrid[gridXID][gridZID].RecentScoutDeaths = im.MapIntelGrid[gridXID][gridZID].RecentScoutDeaths + 1

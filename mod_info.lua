@@ -1,6 +1,6 @@
 name = "RNGAI"
-uid = "171f3f5a-17f6-9ed6-a97a4025ebb2"
-version = 256
+uid = "171f3f5a-17f6-9ed6-81088a8f40c3"
+version = 257
 copyright = "2026 relentless"
 description = "RNG Standard AI. November 2026. If you find issues or have ideas please visit the FAF discord AI feedback channel, if you can provide a replay id that will make it much easier for troubleshooting."
 author = "relentless"

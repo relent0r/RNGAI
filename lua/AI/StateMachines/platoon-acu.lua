@@ -497,7 +497,9 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
             end
             if self.CheckEarlyLandFactory then
                 self.CheckEarlyLandFactory = false
-                if brain.BrainIntel.PlayerRole.SpamPlayer and VDist2Sq(cdr.CDRHome[1], cdr.CDRHome[3], cdr.Position[1], cdr.Position[3]) < 6400 and not cdr.Caution and cdr.CurrentEnemyThreat < 25 then
+                if (brain.BrainIntel.PlayerRole.SpamPlayer or brain.BrainIntel.PlayerRole.EarlyGame1v1)
+                    and VDist2Sq(cdr.CDRHome[1], cdr.CDRHome[3], cdr.Position[1], cdr.Position[3]) < 6400
+                    and not cdr.Caution and cdr.CurrentEnemyThreat < 25 then
                     local numUnits = brain:GetCurrentUnits(categories.FACTORY * categories.LAND)
                     if numUnits < 4 and brain:GetEconomyStored('MASS') > 240 and brain:GetEconomyStored('ENERGY') > 1000 then
                         local factionIndex = ACUFunc.GetEngineerFactionIndexRNG(cdr)

@@ -302,6 +302,12 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                 return
             end
             --self:LogDebug(string.format('DecideWhatToDo nohing to do, loop again'))
+            local idleDestination = StateUtils.GetIdleNavalDestinationRNG(self)
+            if idleDestination then
+                self.BuilderData = idleDestination
+                self:ChangeState(self.Navigating)
+                return
+            end
             coroutine.yield(15)
             self:ChangeState(self.DecideWhatToDo)
             return
@@ -330,6 +336,8 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
             end
             local attackPosition = self.BuilderData.Position
             local attackTarget = self.BuilderData.AttackTarget
+            local idleFallback = self.BuilderData.IdleFallback
+            local reinforcePlatoon = self.BuilderData.ReinforcePlatoon
             self.dest = attackPosition
             local bAggroMove = self.PlatoonData.AggressiveMove or false
             local platUnits = self:GetPlatoonUnits()
@@ -341,15 +349,40 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
             while not IsDestroyed(self) do
                 local origin = self:GetPlatoonPosition()
                 local platoonUnits = self:GetPlatoonUnits()
+                if reinforcePlatoon then
+                    if not PlatoonExists(aiBrain, reinforcePlatoon) then
+                        self.BuilderData = {}
+                        self:ChangeState(self.DecideWhatToDo)
+                        return
+                    end
+                    attackPosition = reinforcePlatoon:GetPlatoonPosition()
+                    if not attackPosition then
+                        self.BuilderData = {}
+                        self:ChangeState(self.DecideWhatToDo)
+                        return
+                    end
+                end
                 if attackTarget and not attackTarget.Dead then
                     attackPosition = attackTarget:GetPosition()
+                end
+                if idleFallback then
+                    local dx = origin[1] - attackPosition[1]
+                    local dz = origin[3] - attackPosition[3]
+                    if dx * dx + dz * dz <= 100 then
+                        if reinforcePlatoon then
+                            StateUtils.MergeIntoTargetPlatoonRNG(self, reinforcePlatoon)
+                        end
+                        self.BuilderData = {}
+                        self:ChangeState(self.DecideWhatToDo)
+                        return
+                    end
                 end
                 waypoint, length = NavUtils.DirectionTo(self.MovementLayer, origin, attackPosition, 80)
                 if waypoint == attackPosition then
                     local dx = origin[1] - attackPosition[1]
                     local dz = origin[3] - attackPosition[3]
                     endPoint = true
-                    if dx * dx + dz * dz < navigateDistanceCutOff then
+                    if not idleFallback and dx * dx + dz * dz < navigateDistanceCutOff then
                         self:AggressiveMoveToLocation(attackPosition)
                         self:ChangeState(self.DecideWhatToDo)
                         return
@@ -361,7 +394,7 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                     self:ChangeState(self.DecideWhatToDo)
                     return
                 end
-                if bAggroMove then
+                if bAggroMove and not idleFallback then
                     self:AggressiveMoveToLocation(waypoint)
                 else
                     self:MoveToLocation(waypoint, false)

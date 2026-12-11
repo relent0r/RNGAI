@@ -1152,7 +1152,6 @@ StructureManager = Class {
         local totalAirT3HQCount = 0
         local totalNavalT2HQCount = 0
         local totalNavalT3HQCount = 0
-        local factionIndex = self.Brain:GetFactionIndex()
         local multiplier = self.Brain.EcoManager.EcoMultiplier
         local activeExpansion = false
         for _, v in self.Factories.LAND[2].HQCount do
@@ -1239,9 +1238,8 @@ StructureManager = Class {
         -- Example: aiBrain.FactoryUpgradeOrders = { Unique = {'t2AirRush', 't3AirRush'}, HQ = {'naval', 'air', 'land'}, Support = {'land', 'air', 'naval'}, Expansion = {'active', 'other'} }.
         local uniquePasses = {
             t2AirRush = function()
-                local t2AirRush = (aiBrain.amanager.Demand.Air.T2.torpedo > 0 or aiBrain.RNGEXP or aiBrain.BrainIntel.PlayerRole.AirPlayer or (factionIndex == 2 and actualMexIncome > (25 * multiplier)) or ((teamReference and RNGAIGLOBALS.HighestTeamAirPhase[teamReference] < 1.5 or not teamReference and aiBrain.BrainIntel.AirPhase < 1.5) and aiBrain.EnemyIntel.AirPhase > 1))
+                local t2AirRush = (aiBrain.amanager.Demand.Air.T2.torpedo > 0 or aiBrain.RNGEXP or aiBrain.BrainIntel.PlayerRole.AirPlayer or ((teamReference and RNGAIGLOBALS.HighestTeamAirPhase[teamReference] < 1.5 or not teamReference and aiBrain.BrainIntel.AirPhase < 1.5) and aiBrain.EnemyIntel.AirPhase > 1))
                 --LOG('AI '..tostring(aiBrain.Nickname))
-                --LOG('Is t2 AirRush true?'..tostring(t2AirRush))
                 if t2AirRush and totalAirT2HQCount < 1 and totalAirT3HQCount < 1 and self.Factories.AIR[1].UpgradingCount < 1 then
                     local navalRiskOverride = false
                     local hasNavalProduction = self.Factories.NAVAL[1].Total > 0 or self.Factories.NAVAL[2].Total > 0 or self.Factories.NAVAL[3].Total > 0
@@ -2204,7 +2202,7 @@ StructureManager = Class {
             and extractorsDetail.TECH1Upgrading < 1 and extractorsDetail.TECH2Upgrading > 0
             and upgradeTrigger and extractorsDetail.TECH1 / extractorsDetail.TECH2 >= 1.5
             and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0
-            and not aiBrain.BrainIntel.PlayerRole.SpamPlayer then
+            and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1) then
                 self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, false)
                 coroutine.yield(25)
                 continue
@@ -2253,13 +2251,18 @@ StructureManager = Class {
                 continue
             end
             if extractorsDetail.TECH1Upgrading < 5 and extractorsDetail.TECH2Upgrading < 2 and upgradeTrigger and (totalSpend < upgradeSpend or massStorage > 800) and 
-                   energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not aiBrain.BrainIntel.PlayerRole.SpamPlayer and extractorsDetail.TECH2 > 0 and 
+                   energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0
+                   and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1)
+                   and extractorsDetail.TECH2 > 0 and
                    upgradeSpend > tech2Consumption * 2.1 then
                         --LOG('We Could upgrade a t2 extractor now with over time and we are not already upgrading t2 '..tostring(aiBrain.Nickname)..' upgradeSpend is '..tostring(upgradeSpend)..' tech2 consumption is '..tostring(tech2Consumption * 2.1))
                         self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, true)
                         coroutine.yield(25)
             elseif extractorsDetail.TECH1Upgrading < 4 and extractorsDetail.TECH2Upgrading < 1 and upgradeTrigger and 
-                   (totalSpend < upgradeSpend or massStorage > 600 or upgradeSpend > tech2Consumption) and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not aiBrain.BrainIntel.PlayerRole.SpamPlayer and extractorsDetail.TECH2 > 0 and 
+                   (totalSpend < upgradeSpend or massStorage > 600 or upgradeSpend > tech2Consumption)
+                   and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0
+                   and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1)
+                   and extractorsDetail.TECH2 > 0 and
                    (extractorsDetail.TECH1 == 0 or (extractorsDetail.TECH2 / extractorsDetail.TECH1 >= 1.2)) then
                         --LOG('We Could upgrade a t2 extractor now with over time ratio 1.2 and we are not already upgrading t2 '..tostring(aiBrain.Nickname))
                         --LOG('Upgrade spend at the time was '..tostring(upgradeSpend))
@@ -2267,18 +2270,20 @@ StructureManager = Class {
                         self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, true)
                         coroutine.yield(25)
             elseif extractorsDetail.TECH1Upgrading < 3 and extractorsDetail.TECH2Upgrading < 1 and upgradeTrigger and (totalSpend < upgradeSpend or massStorage > 600) and 
-                   energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not aiBrain.BrainIntel.PlayerRole.SpamPlayer and extractorsDetail.TECH1 > 0 and extractorsDetail.TECH2 > 0 and 
+                   energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0
+                   and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1)
+                   and extractorsDetail.TECH1 > 0 and extractorsDetail.TECH2 > 0 and
                    ((extractorsDetail.TECH1 / extractorsDetail.TECH2 >= 1.7) or upgradeSpend < 15) and (upgradeSpend < tech2Consumption) then
                         --LOG('We Could upgrade a t1 extractor now with over time ratio 1.7 and we are not already upgrading t2')
                         self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, false)
                         coroutine.yield(25)
             elseif extractorsDetail.TECH1 > 0 and extractorsDetail.TECH1Upgrading < 1 and extractorsDetail.TECH2Upgrading > 0 and upgradeTrigger and totalSpend < upgradeSpend 
-                   and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not aiBrain.BrainIntel.PlayerRole.SpamPlayer then
+                   and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1) then
                     --LOG('Upgrading the minimum number t1 ')
                     self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, false)
                     coroutine.yield(50)
             elseif extractorsDetail.TECH1 > 0 and extractorsDetail.TECH1Upgrading < 4 and upgradeTrigger and (totalSpend < upgradeSpend or massStorage > 450) 
-                   and energyEfficiencyOverTime >= 0.9 and currentEnergyEfficiency >= 1.0 and not aiBrain.BrainIntel.PlayerRole.SpamPlayer and massStorage < 2500 then
+                   and energyEfficiencyOverTime >= 0.9 and currentEnergyEfficiency >= 1.0 and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1) and massStorage < 2500 then
                     --LOG('Upgrading if we have less than 5 t1 upgrading t1')
                     self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, false)
                     coroutine.yield(50)
@@ -2292,7 +2297,7 @@ StructureManager = Class {
                     self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, true)
                     coroutine.yield(25)
             elseif extractorsDetail.TECH1 > 0 and extractorsDetail.TECH1Upgrading < 8 and extractorsDetail.TECH2Upgrading > 0 and upgradeTrigger and totalSpend < upgradeSpend 
-                and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not aiBrain.BrainIntel.PlayerRole.SpamPlayer then
+                and energyEfficiencyOverTime >= 1.0 and currentEnergyEfficiency >= 1.0 and not (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1) then
                 --LOG('Upgrading the minimum number t1 ')
                  self:ValidateExtractorUpgradeRNG(aiBrain, extractorTable, false)
                  coroutine.yield(25)

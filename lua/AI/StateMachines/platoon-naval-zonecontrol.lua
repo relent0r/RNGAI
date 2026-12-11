@@ -389,6 +389,28 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                 'DecideWhatToDo found no safe target%s; reevaluating in place',
                 unsafeTargetFound and ' and will not retreat for target threat' or ''
             ))
+            local idleDestination = StateUtils.GetIdleNavalDestinationRNG(self)
+            if idleDestination then
+                local platoonPosition = self:GetPlatoonPosition()
+                if platoonPosition then
+                    local dx = platoonPosition[1] - idleDestination.Position[1]
+                    local dz = platoonPosition[3] - idleDestination.Position[3]
+                    local path
+                    if dx * dx + dz * dz <= 100 then
+                        path = { idleDestination.Position }
+                    else
+                        path = AIAttackUtils.PlatoonGenerateSafePathToRNG(
+                            aiBrain, 'Water', self.Pos, idleDestination.Position, 1000, 160
+                        )
+                    end
+                    if path and RNGGETN(path) > 0 then
+                        self.path = path
+                        self.BuilderData = idleDestination
+                        self:ChangeState(self.Navigating)
+                        return
+                    end
+                end
+            end
             coroutine.yield(15)
             self:ChangeState(self.DecideWhatToDo)
             return
@@ -418,6 +440,34 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
             local attackPosition = self.BuilderData.Position
             self.dest = attackPosition
             local path = self.path
+            local idleFallback = self.BuilderData.IdleFallback
+            local reinforcePlatoon = self.BuilderData.ReinforcePlatoon
+            if idleFallback then
+                if reinforcePlatoon then
+                    if not PlatoonExists(aiBrain, reinforcePlatoon) then
+                        self.BuilderData = {}
+                        self:ChangeState(self.DecideWhatToDo)
+                        return
+                    end
+                    attackPosition = reinforcePlatoon:GetPlatoonPosition()
+                end
+                local platoonPosition = self:GetPlatoonPosition()
+                if not attackPosition or not platoonPosition then
+                    self.BuilderData = {}
+                    self:ChangeState(self.DecideWhatToDo)
+                    return
+                end
+                local dx = platoonPosition[1] - attackPosition[1]
+                local dz = platoonPosition[3] - attackPosition[3]
+                if dx * dx + dz * dz <= 100 then
+                    if reinforcePlatoon then
+                        StateUtils.MergeIntoTargetPlatoonRNG(self, reinforcePlatoon)
+                    end
+                    self.BuilderData = {}
+                    self:ChangeState(self.DecideWhatToDo)
+                    return
+                end
+            end
             if not path then
                 ----self:LogDebug(string.format('No path for naval platoon '..reason))
                 ----self:LogDebug(string.format('BuilderData '..repr(self.BuilderData)))
@@ -451,6 +501,19 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                 local attackFormation = false
                 while PlatoonExists(aiBrain, self) do
                     coroutine.yield(1)
+                    if reinforcePlatoon then
+                        if not PlatoonExists(aiBrain, reinforcePlatoon) then
+                            self.BuilderData = {}
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
+                        attackPosition = reinforcePlatoon:GetPlatoonPosition()
+                        if not attackPosition then
+                            self.BuilderData = {}
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
+                    end
                     local targetPosition
                     local enemyUnitCount = GetNumUnitsAroundPoint(aiBrain, (categories.ANTINAVY + categories.NAVAL + categories.AMPHIBIOUS) - categories.SCOUT - categories.ENGINEER, self.Pos, searchRange, 'Enemy')
                     if enemyUnitCount > 0 then
@@ -593,7 +656,16 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                     local ax = attackPosition[1] - self.Pos[1]
                     local az = attackPosition[3] - self.Pos[3]
                     local attackPositionDistance = ax * ax + az * az
-                    if attackPositionDistance < (self['rngdata'].MaxPlatoonWeaponRange * self['rngdata'].MaxPlatoonWeaponRange) then
+                    if idleFallback then
+                        if attackPositionDistance <= 100 then
+                            if reinforcePlatoon and PlatoonExists(aiBrain, reinforcePlatoon) then
+                                StateUtils.MergeIntoTargetPlatoonRNG(self, reinforcePlatoon)
+                            end
+                            self.BuilderData = {}
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
+                    elseif attackPositionDistance < (self['rngdata'].MaxPlatoonWeaponRange * self['rngdata'].MaxPlatoonWeaponRange) then
                         --self:LogDebug(string.format('Attack Position in weapons range, deciding what to do'))
                         self.BuilderData = {}
                         self:ChangeState(self.DecideWhatToDo)

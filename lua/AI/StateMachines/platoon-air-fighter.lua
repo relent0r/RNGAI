@@ -11,7 +11,8 @@ local GetThreatAtPosition = moho.aibrain_methods.GetThreatAtPosition
 local GetEconomyIncome = moho.aibrain_methods.GetEconomyIncome
 local GetEconomyStoredRatio = moho.aibrain_methods.GetEconomyStoredRatio
 local GetPlatoonUnits = moho.platoon_methods.GetPlatoonUnits
-local RNGLOG = import('/mods/RNGAI/lua/AI/RNGDebug.lua').RNGLOG
+local RNGDebug = import('/mods/RNGAI/lua/AI/RNGDebug.lua')
+local RNGLOG = RNGDebug.RNGLOG
 
 
 -- upvalue scope for performance
@@ -62,6 +63,11 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
             self.CurrentPlatoonThreatAntiAir = 0
             self.AttackPriorities = self.PlatoonData.PrioritizedCategories or {categories.AIR - categories.UNTARGETABLE}
             self.Home = aiBrain.BuilderManagers[self.LocationType].Position
+            self.Debug = false
+            if self.Debug then
+                self.VisualizeEnabled = true
+                RNGDebug.RegisterPlatoonForVisualization(self)
+            end
             StartFighterThreads(aiBrain, self)
             coroutine.yield(30)
             self:ChangeState(self.DecideWhatToDo)
@@ -81,6 +87,9 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
             end
             --LOG('Air Fighter DecideWhatToDo current Max Radius is '..self.MaxRadius)
             local aiBrain = self:GetBrain()
+            if self.Debug then
+                self.FighterIgnoredThreats = {}
+            end
             local target
             local platPos = self:GetPlatoonPosition()
             if self.CurrentEnemyThreatAntiAir > self.CurrentPlatoonThreatAntiAir and not self.BuilderData.ProtectUnit and not self.BuilderData.AttackTarget.Blueprint.CategoriesHash.EXPERIMENTAL then
@@ -123,13 +132,17 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
                             local expPos = unit:GetPosition()
                             local shieldProtectingUnit = RUtils.ShieldProtectingTargetRNG(aiBrain, unit, nil)
                             local threatAtPos = GetThreatAtPosition(aiBrain, expPos, aiBrain.BrainIntel.IMAPConfig.Rings, true, 'AntiAir')
+                            local routeRiskModifier, isEmergencyTarget = RUtils.GetAirRouteRiskModifierRNG(aiBrain, self, unit)
                             if shieldProtectingUnit then
                                 threatAtPos = threatAtPos + 150
                             end
-                            if expPos and threatAtPos < self.CurrentPlatoonThreatAntiAir
-                            or VDist2(expPos[1], expPos[3], self.Home[1], self.Home[3]) < math.min(self.BaseMilitaryArea, 200) then
+                            local targetNearHome = expPos and VDist2(expPos[1], expPos[3], self.Home[1], self.Home[3]) < math.min(self.BaseMilitaryArea, 200)
+                            if expPos and (isEmergencyTarget or threatAtPos < self.CurrentPlatoonThreatAntiAir or targetNearHome)
+                                and (isEmergencyTarget or routeRiskModifier >= 0.25) then
                                 target = unit
                                 break
+                            elseif expPos and self.Debug then
+                                RNGINSERT(self.FighterIgnoredThreats, expPos)
                             end
                         end
                     end
@@ -146,6 +159,7 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
                         if target and not target.Dead then
                             local targetPos = target:GetPosition()
                             if targetPos then
+                                local _, isEmergencyTarget = RUtils.GetAirRouteRiskModifierRNG(aiBrain, self, target)
                                 local distFromHomeSq = VDist3Sq(targetPos, self.Home)
                                 local operatingAreaSq = self.BaseDMZArea * self.BaseDMZArea
                                 if distFromHomeSq > operatingAreaSq then
@@ -155,7 +169,10 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
                                         if targetZone then
                                             local riskModifier = RUtils.AirRiskValidation(aiBrain, self, targetZone)
                                             --LOG('FIGHTER_DECISION: Target: '..tostring(target.UnitId)..' RiskModifier: '..tostring(riskModifier))
-                                            if riskModifier < 0.3 then
+                                            if riskModifier < 0.3 and not isEmergencyTarget then
+                                                if self.Debug then
+                                                    RNGINSERT(self.FighterIgnoredThreats, targetPos)
+                                                end
                                                 target = nil
                                             end
                                         else
@@ -186,7 +203,10 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
                                                     local hz = emergencyDefensePos[3] - targetPos[3]
                                                     local homeDistSq = hx*hx + hz*hz
                                                     -- abort target acquisition
-                                                    if homeDistSq > 6400 then
+                                                    if homeDistSq > 6400 and not isEmergencyTarget then
+                                                        if self.Debug then
+                                                            RNGINSERT(self.FighterIgnoredThreats, targetPos)
+                                                        end
                                                         target = nil
                                                     end
                                                 end
@@ -558,6 +578,36 @@ AIPlatoonFighterBehavior = Class(AIPlatoonRNG) {
         end,
     },
 
+    Visualize = function(self)
+        if IsDestroyed(self) then
+            return
+        end
+        if not self.Debug then
+            return
+        end
+        local position = self:GetPlatoonPosition()
+        local target = self.BuilderData and self.BuilderData.AttackTarget
+        if position and target and not IsDestroyed(target) then
+            local targetPos = target:GetPosition()
+            if targetPos then
+                DrawLinePop(position, targetPos, 'FFFFFF')
+                DrawCircle(targetPos, 8, 'FFFFFF')
+            end
+        end
+        local threatVisuals = self.FighterThreatVisuals
+        if threatVisuals then
+            for _, threatVisual in threatVisuals do
+                DrawCircle(threatVisual.Position, threatVisual.Radius, 'FF0000')
+            end
+        end
+        local ignoredThreats = self.FighterIgnoredThreats
+        if ignoredThreats then
+            for _, ignoredPosition in ignoredThreats do
+                DrawCircle(ignoredPosition, 12, 'FF00FF')
+            end
+        end
+    end,
+
     ---@param self AIPlatoon
     ---@param units Unit[]
     OnUnitsAddedToAttackSquad = function(self, units)
@@ -620,6 +670,7 @@ FighterThreatThreads = function(aiBrain, platoon)
     while aiBrain:PlatoonExists(platoon) do
         local platPos = platoon:GetPlatoonPosition()
         local enemyThreat = 0
+        local threatVisuals = platoon.Debug and {} or nil
         platoon.CurrentPlatoonThreatAntiAir = platoon:CalculatePlatoonThreat('Air', categories.ALLUNITS)
         --LOG('CurrentPlatoonThreat '..tostring(platoon.CurrentPlatoonThreatAntiAir))
         if GetNumUnitsAroundPoint(aiBrain, UnitCategories, platPos, 80, 'Enemy') > 0 then
@@ -627,7 +678,17 @@ FighterThreatThreads = function(aiBrain, platoon)
             for _, v in enemyUnits do
                 if v and not IsDestroyed(v) then
                     if v.Blueprint.Defense.AirThreatLevel then
-                        enemyThreat = enemyThreat + v.Blueprint.Defense.AirThreatLevel
+                        local threatLevel = v.Blueprint.Defense.AirThreatLevel
+                        enemyThreat = enemyThreat + threatLevel
+                        if threatVisuals then
+                            local threatPos = v:GetPosition()
+                            if threatPos then
+                                RNGINSERT(threatVisuals, {
+                                    Position = threatPos,
+                                    Radius = math.max(5, math.min(40, threatLevel))
+                                })
+                            end
+                        end
                     end
                 end
             end
@@ -640,6 +701,9 @@ FighterThreatThreads = function(aiBrain, platoon)
                     platoon:ChangeState(platoon.DecideWhatToDo)
                 end
             end
+        end
+        if platoon.Debug then
+            platoon.FighterThreatVisuals = threatVisuals
         end
         if platoon.CurrentPlatoonThreatAntiAir < 15 and (aiBrain.BrainIntel.SelfThreat.AntiAirNow + aiBrain.BrainIntel.SelfThreat.AllyAntiAirThreat) < aiBrain.EnemyIntel.EnemyThreatCurrent.AntiAir then
             platoon.MaxRadius = platoon.BaseRestrictedArea * 1.5

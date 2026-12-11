@@ -5928,6 +5928,59 @@ CheckForExperimental = function(aiBrain, im, platoon, avoid, naval)
     end
 end
 
+GetAirRouteRiskModifierRNG = function(aiBrain, platoon, unit, targetZoneID, zoneRiskData, platoonThreat)
+    if not unit or not platoon or not aiBrain.Zones or not aiBrain.Zones.Air then
+        return 1
+    end
+
+    local unitPos = unit:GetPosition()
+    if not unitPos then
+        return 1
+    end
+
+    local airZones = aiBrain.Zones.Air
+    targetZoneID = targetZoneID or MAP:GetZoneID(unitPos, airZones.index)
+    local targetZone = targetZoneID and airZones.zones[targetZoneID]
+    zoneRiskData = zoneRiskData or (targetZoneID and platoon.ZoneRiskMap and platoon.ZoneRiskMap[targetZoneID])
+
+    local routeRisk = zoneRiskData and zoneRiskData.risk
+    if routeRisk == nil then
+        routeRisk = targetZone and targetZone.enemyantiairthreat or 0
+    end
+    local targetIncentive = zoneRiskData and zoneRiskData.priority
+    if targetIncentive == nil then
+        targetIncentive = targetZone and math.max(0, (targetZone.enemyairthreat or 0) - (targetZone.enemyantiairthreat or 0)) or 0
+    end
+
+    local perceivedRisk = math.max(0, routeRisk - (targetIncentive * 0.5))
+    local riskBudget = math.max((platoonThreat or platoon.CurrentPlatoonThreatAntiAir or 0) * 1.5, 1)
+    local riskModifier = 1 / (1 + (perceivedRisk / riskBudget))
+
+    local unitCats = unit.Blueprint.CategoriesHash
+    local surfaceThreat = unit.Blueprint.Defense.SurfaceThreatLevel or 0
+    local threatensSurface = surfaceThreat > 0 or unitCats.BOMBER or unitCats.GROUNDATTACK
+    if threatensSurface then
+        local acu = aiBrain.CDRUnit
+        local acuThreatened = acu and ((acu.CurrentEnemyAirThreat or 0) + (acu.CurrentEnemyAirInnerThreat or 0) > 0)
+        local acuZonePresent = false
+        if acuThreatened and acu.Position and targetZoneID then
+            acuZonePresent = MAP:GetZoneID(acu.Position, airZones.index) == targetZoneID
+        end
+        if acuThreatened and acuZonePresent then
+            return 1, true
+        end
+
+        local mainBase = aiBrain.BuilderManagers and aiBrain.BuilderManagers.MAIN
+        local baseRestrictedArea = aiBrain.OperatingAreas and aiBrain.OperatingAreas['BaseRestrictedArea']
+        if mainBase and mainBase.Position and baseRestrictedArea
+            and VDist2Sq(unitPos[1], unitPos[3], mainBase.Position[1], mainBase.Position[3]) <= baseRestrictedArea * baseRestrictedArea then
+            return 1, true
+        end
+    end
+
+    return riskModifier, false
+end
+
 CheckHighPriorityTarget = function(aiBrain, im, platoon, avoid, naval, ignoreAcu, experimentalCheck, strategicBomber, airOnly)
     local platPos
     local closestTarget
@@ -5967,6 +6020,7 @@ CheckHighPriorityTarget = function(aiBrain, im, platoon, avoid, naval, ignoreAcu
                             end
                         elseif airOnly then
                             if unitCats.AIR and not unitCats.STRUCTURE then
+                                local routeRiskModifier, isEmergencyTarget = GetAirRouteRiskModifierRNG(aiBrain, platoon, v.object)
                                 if unitDist > operatingArea * operatingArea then
                                     local riskModifier = 1.0
                                     if aiBrain.Zones and aiBrain.Zones.Land then
@@ -5983,10 +6037,10 @@ CheckHighPriorityTarget = function(aiBrain, im, platoon, avoid, naval, ignoreAcu
                                             end
                                         end
                                     end
-                                    if riskModifier >= 0.25 then
+                                    if isEmergencyTarget or riskModifier * routeRiskModifier >= 0.25 then
                                         closestTarget = v.object
                                     end
-                                else
+                                elseif isEmergencyTarget or routeRiskModifier >= 0.25 then
                                     closestTarget = v.object
                                 end
                             end
@@ -6077,8 +6131,9 @@ CheckHighPriorityTarget = function(aiBrain, im, platoon, avoid, naval, ignoreAcu
                                             end
                                         end
                                     end
-                                    if riskModifier >= 0.25 or targetDistance <= operatingArea * operatingArea then
-                                        local tempPoint = ((v.priority * priorityModifier * riskModifier) + (v.danger or 0)) / RNGMAX(targetDistance, 900)
+                                    local routeRiskModifier, isEmergencyTarget = GetAirRouteRiskModifierRNG(aiBrain, platoon, v.unit)
+                                    if isEmergencyTarget or riskModifier >= 0.25 or targetDistance <= operatingArea * operatingArea then
+                                        local tempPoint = (((v.priority * priorityModifier * riskModifier) + (v.danger or 0)) * routeRiskModifier) / RNGMAX(targetDistance, 900)
                                         if tempPoint > highestPriority and tempPoint > 0.05 then
                                             highestPriority = tempPoint
                                             closestTarget = v.unit
@@ -7778,20 +7833,51 @@ GetNukeStrikePositionRNG = function(aiBrain, maxMissiles, smlLaunchers, experime
     end
     RNGSORT( finalShortList, function(a,b) return a.MassValue > b.MassValue end )
     --LOG('Looping through final shortlist for highest mass value')
-    for k, v in finalShortList do
-        --LOG('First value is '..tostring(v.MassValue))
-        for _, l in smlLaunchers do
-            if v.EntityId == l.Launcher.EntityId and l.Count > 0 then
-                --LOG('Adding final position for launcher '..v.EntityId)
-                --LOG('Mass value of position is '..v.MassValue)
-                missilesConsumed = missilesConsumed + 1
-                table.insert(firingPositions, finalShortList[k])
-                l.Count = l.Count - 1
+    local selectedTarget = finalShortList[1]
+    local concentratedSalvo = false
+    if selectedTarget and (experimentalLauncherAvailable or overwhelmSmdDefense) and not table.empty(knownSMDUnits) then
+        concentratedSalvo = FindSMDAtPosition(selectedTarget.Position, knownSMDUnits, smdRadius)
+        if not concentratedSalvo then
+            for _, sml in smlLaunchers do
+                if sml.Launcher and not sml.Launcher.Dead and sml.Count > 0 then
+                    concentratedSalvo = FindSMDBetweenPositions(sml.Launcher:GetPosition(), selectedTarget.Position, knownSMDUnits, smdRadius, 45)
+                    if concentratedSalvo then
+                        break
+                    end
+                end
             end
         end
-        if missilesConsumed >= maxMissiles then
-            --LOG('We have used all our missiles')
-            break
+    end
+    if concentratedSalvo then
+        for _, sml in smlLaunchers do
+            if sml.Launcher and not sml.Launcher.Dead and sml.Count > 0 and missilesConsumed < maxMissiles then
+                missilesConsumed = missilesConsumed + 1
+                RNGINSERT(firingPositions, {
+                    Launcher = sml.Launcher,
+                    Position = selectedTarget.Position,
+                    MassValue = selectedTarget.MassValue,
+                    TimeStamp = gameTime,
+                    EntityId = sml.Launcher.EntityId,
+                    IMAPPos = selectedTarget.IMAPPos
+                })
+            end
+        end
+    else
+        for k, v in finalShortList do
+            --LOG('First value is '..tostring(v.MassValue))
+            for _, l in smlLaunchers do
+                if v.EntityId == l.Launcher.EntityId and l.Count > 0 then
+                    --LOG('Adding final position for launcher '..v.EntityId)
+                    --LOG('Mass value of position is '..v.MassValue)
+                    missilesConsumed = missilesConsumed + 1
+                    table.insert(firingPositions, finalShortList[k])
+                    l.Count = l.Count - 1
+                end
+            end
+            if missilesConsumed >= maxMissiles then
+                --LOG('We have used all our missiles')
+                break
+            end
         end
     end
     if not table.empty(firingPositions) then
@@ -9772,8 +9858,6 @@ function FindAirTargetForTeamRNG(aiBrain, position, platoon, maxRange, platoonTh
     end
     
     local armyIndex = aiBrain:GetArmyIndex()
-    local emergencyDefensePos = aiBrain.BrainIntel.StartPos
-    local intelManager = aiBrain.IntelManager
     local maxRangeSq = maxRange * maxRange
     
     -- 1. Define Search Nodes (Centers of Defense)
@@ -9804,6 +9888,8 @@ function FindAirTargetForTeamRNG(aiBrain, position, platoon, maxRange, platoonTh
     -- C. Current Position (Self-Defense)
     table.insert(searchNodes, position)
     local bestTarget = nil
+    local bestTargetPriority = -1
+    local bestTargetCategory
     local RangeList
     if maxRange > 512 then
         RangeList = {
@@ -9831,49 +9917,42 @@ function FindAirTargetForTeamRNG(aiBrain, position, platoon, maxRange, platoonTh
         for _, range in RangeList do
             -- Efficient local scan at the node
             local enemies = aiBrain:GetUnitsAroundPoint(categories.AIR - categories.INSIGNIFICANTUNIT - categories.STRUCTURE, searchPos, range, 'Enemy')
-            for _, category in priorityList do
-                local bestPriority
+            for categoryIndex, category in priorityList do
+                local categoryBestTarget
+                local categoryBestPriority = -1
                 for _, unit in enemies do
                     if not unit.Dead and unit:GetFractionComplete() == 1 then
                         if EntityCategoryContains(category, unit) then
                             local unitPos = unit:GetPosition()
                             local targetZoneID = MAP:GetZoneID(unitPos, aiBrain.Zones.Air.index)
                             local zData = riskMap[targetZoneID]
-                            local currentRisk = zData and zData.risk or 0
-                            local targetIncentive = zData and zData.priority or 0
-
-                            local maxAllowableRisk = platoon.CurrentPlatoonThreatAntiAir * 1.5 
-                            local perceivedRisk = currentRisk - (targetIncentive * 0.5)
-                            
-                            -- Override: If it's a bomber or near our ACU, we are 50% more brave
-                            if EntityCategoryContains(categories.BOMBER + categories.GROUNDATTACK, unit) or (zData and zData.isACUPresent )then
-                                maxAllowableRisk = maxAllowableRisk * 2.0
+                            local targetIncentive = zData and zData.priority
+                            if targetIncentive == nil then
+                                local targetZone = targetZoneID and aiBrain.Zones.Air.zones[targetZoneID]
+                                targetIncentive = targetZone and math.max(0, (targetZone.enemyairthreat or 0) - (targetZone.enemyantiairthreat or 0)) or 0
+                            end
+                            local routeRiskModifier = GetAirRouteRiskModifierRNG(aiBrain, platoon, unit, targetZoneID, zData, platoonThreat)
+                            -- Keep targets in zero-incentive zones rankable so route risk can demote them.
+                            local targetPriority = (1 + targetIncentive) * routeRiskModifier
+                            if EntityCategoryContains(categories.BOMBER + categories.GROUNDATTACK, unit) then
+                                targetPriority = targetPriority * 2
                             end
 
-                            local isSafe = true
-                            if perceivedRisk > maxAllowableRisk then
-                                --LOG('High risk target, risk is '..tostring(zData.risk)..' max allowable '..tostring(maxAllowableRisk))
-                                local hx = emergencyDefensePos[1] - unitPos[1]
-                                local hz = emergencyDefensePos[3] - unitPos[3]
-                                local homeDistSq = hx*hx + hz*hz
-                                -- abort target acquisition
-                                if homeDistSq > 6400 then
-                                    --LOG('Threat score is '..tostring(threatScore)..' max threat allowed is '..tostring(maxAllowableThreat)..' platoon threat was '..tostring(platoon.CurrentPlatoonThreatAntiAir))
-                                    --LOG('Aborting target during find air target')
-                                    isSafe = false
-                                end
-                            end
-                            if isSafe then
-                                if not bestPriority or targetIncentive > bestPriority then
-                                    --LOG("TARGET ACCEPTED. | Perceived Risk: " .. perceivedRisk .. " is within Max: " .. maxAllowableRisk)
-                                    bestPriority = targetIncentive
-                                    bestTarget = unit
-                                end
+                            if targetPriority > categoryBestPriority then
+                                categoryBestPriority = targetPriority
+                                categoryBestTarget = unit
                             end
                         end
                     end
                 end
-                if bestTarget then
+                if categoryBestTarget and (not bestTargetCategory or categoryIndex < bestTargetCategory
+                    or (categoryIndex == bestTargetCategory and categoryBestPriority > bestTargetPriority)) then
+                    bestTarget = categoryBestTarget
+                    bestTargetPriority = categoryBestPriority
+                    bestTargetCategory = categoryIndex
+                end
+                -- Stop once this category has a baseline-value target; otherwise inspect farther ranges.
+                if bestTargetCategory == categoryIndex and bestTargetPriority >= 1 then
                     return bestTarget
                 end
             end
@@ -9881,7 +9960,7 @@ function FindAirTargetForTeamRNG(aiBrain, position, platoon, maxRange, platoonTh
         end
         coroutine.yield(1)
     end
-    return nil
+    return bestTarget
 end
 
 function GetLocalEnemyZoneThreat(aiBrain, startZone, zoneType, threatType, maxEdgeDistance)

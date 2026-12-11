@@ -2307,21 +2307,26 @@ function PlayerRoleCheck(aiBrain, locationType, unitCount, unitCategory, checkTy
                     return false
                 end
             end
-        elseif aiBrain.BrainIntel.PlayerRole.SpamPlayer and v == 'SPAM' then
+        elseif (aiBrain.BrainIntel.PlayerRole.SpamPlayer and v == 'SPAM')
+            or (aiBrain.BrainIntel.PlayerRole.EarlyGame1v1 and (v == 'SPAM' or v == 'EARLYGAME1V1')) then
             local factoryManager = aiBrain.BuilderManagers[locationType].FactoryManager
             if not factoryManager then
                 WARN('*AI WARNING: FactoryComparisonAtLocation - Invalid location - ' .. locationType)
                 return true
             end
             if factoryManager.LocationActive then
+                local maxFactoryCount = strategyOverride or unitCount
+                if aiBrain.BrainIntel.PlayerRole.EarlyGame1v1 then
+                    maxFactoryCount = 2
+                end
                 local numUnits = factoryManager:GetNumCategoryFactories(unitCategory)
-                if numUnits >= (strategyOverride or unitCount) then
+                if numUnits >= maxFactoryCount then
                     --RNGLOG('We are air player and have hit land factory limit')
                     return false
                 end
                 local numBuildingUnits = GetUnitsBeingBuiltLocationRNG(aiBrain,locationType, unitCategory, categories.ENGINEER * categories.MOBILE - categories.STATIONASSISTPOD) or 0
                 numUnits = numUnits + numBuildingUnits
-                if  numUnits >= (strategyOverride or unitCount) then
+                if numUnits >= maxFactoryCount then
                     --RNGLOG('We are air player and have hit land factory limit')
                     return false
                 end

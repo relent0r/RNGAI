@@ -60,6 +60,8 @@ AIPlatoonAirScoutBehavior = Class(AIPlatoonRNG) {
             for _, v in platUnits do
                 if v.Blueprint.CategoriesHash.SCOUT then
                     self.Scout = v
+                    v['rngdata'] = v['rngdata'] or {}
+                    v['rngdata'].AirScoutStartedAt = GetGameTimeSeconds()
                     break
                 end
             end

@@ -1188,7 +1188,7 @@ GetClosestBaseRNG = function(aiBrain, platoon, platoonPosition, naval)
 end
 
 
-GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, angleTargetPos, neededThreat)
+GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, angleTargetPos, neededThreat, missingThreat)
     local aiBrain = platoon:GetBrain()
     if not aiBrain then
         return
@@ -1242,6 +1242,11 @@ GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, 
             continue
         end
 
+        if missingThreat and platoon.MovementLayer == 'Water'
+            and (not platoon.Label or not aPlat.Label or platoon.Label ~= aPlat.Label) then
+            continue
+        end
+
         if neededThreat then
             local hasThreat = false
             if neededThreat.antiSurface and (aPlat.CurrentPlatoonThreatAntiSurface or 0) > 0 then
@@ -1257,10 +1262,35 @@ GetClosestPlatoonRNG = function(platoon, platoonName, mergeType, distanceLimit, 
                 continue
             end
         end
+        if missingThreat then
+            local hasMissingThreat = false
+            if missingThreat.antiSurface and (aPlat.CurrentPlatoonThreatAntiSurface or 0) <= 0 then
+                hasMissingThreat = true
+            end
+            if missingThreat.antiNavy and (aPlat.CurrentPlatoonThreatAntiNavy or 0) <= 0 then
+                hasMissingThreat = true
+            end
+            if missingThreat.antiAir and (aPlat.CurrentPlatoonThreatAntiAir or 0) <= 0 then
+                hasMissingThreat = true
+            end
+            if not hasMissingThreat then
+                continue
+            end
+        end
 
+        if not aiBrain:PlatoonExists(aPlat) then
+            continue
+        end
         local aPlatPos = GetPlatoonPosition(aPlat)
+        if not aPlatPos then
+            continue
+        end
         local aPlatDistance = VDist2Sq(platPos[1],platPos[3],aPlatPos[1],aPlatPos[3])
         if aPlatDistance < closestDistance then
+            if missingThreat and platoon.MovementLayer ~= 'Air'
+                and not NavUtils.CanPathTo(platoon.MovementLayer, platPos, aPlatPos) then
+                continue
+            end
             if angleTargetPos then
                 if RUtils.GetAngleRNG(platPos[1], platPos[3], aPlatPos[1], aPlatPos[3], angleTargetPos[1], angleTargetPos[3]) > 0.40 then
                     closestPlatoon = aPlat
@@ -1344,6 +1374,57 @@ MergeIntoTargetPlatoonRNG = function(self, targetPlatoon)
         return true
     end
     return false
+end
+
+GetIdleNavalDestinationRNG = function(platoon)
+    if not platoon or IsDestroyed(platoon) then
+        return false
+    end
+    local aiBrain = platoon:GetBrain()
+    if not aiBrain then
+        return false
+    end
+    local builderManager = aiBrain.BuilderManagers[platoon.LocationType]
+    local factoryManager = builderManager and builderManager.FactoryManager
+    local rallyPoint = factoryManager and factoryManager.RallyPoint
+    local platoonPosition = GetPlatoonPosition(platoon)
+    local rallyLabel = rallyPoint and NavUtils.GetLabel('Water', rallyPoint)
+    if not rallyPoint or not platoonPosition or not rallyLabel or rallyLabel <= 0 then
+        return false
+    end
+    if not NavUtils.CanPathTo(platoon.MovementLayer, platoonPosition, rallyPoint) then
+        return false
+    end
+
+    local rallyX = platoonPosition[1] - rallyPoint[1]
+    local rallyZ = platoonPosition[3] - rallyPoint[3]
+    if rallyX * rallyX + rallyZ * rallyZ > 100 then
+        return {
+            Position = rallyPoint,
+            IdleFallback = true,
+        }
+    end
+
+    local missingThreat = {
+        antiSurface = (platoon.CurrentPlatoonThreatAntiSurface or 0) > 0,
+        antiNavy = (platoon.CurrentPlatoonThreatAntiNavy or 0) > 0,
+        antiAir = (platoon.CurrentPlatoonThreatAntiAir or 0) > 0,
+    }
+    if not missingThreat.antiSurface and not missingThreat.antiNavy and not missingThreat.antiAir then
+        return false
+    end
+
+    local reinforcePlatoon, reinforcePosition = GetClosestPlatoonRNG(
+        platoon, nil, platoon.MergeType, 122500, nil, nil, missingThreat
+    )
+    if not reinforcePlatoon or not reinforcePosition then
+        return false
+    end
+    return {
+        Position = reinforcePosition,
+        ReinforcePlatoon = reinforcePlatoon,
+        IdleFallback = true,
+    }
 end
 
 MergeWithNearbyPlatoonsRNG = function(self, stateMachineType, radius, maxMergeNumber, ignoreBase, mergeInto, ignoreRaid, findOnly, targetPlatoon)

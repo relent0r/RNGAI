@@ -687,7 +687,9 @@ function FactorySpendRatioRNG(aiBrain, LocationType, uType, upgradeType, noStora
     local currentRatio = factorySpend / math.max(availableIncome, 0.1)
     local mStored = GetEconomyStored(aiBrain, 'MASS')
     local eStored = GetEconomyStored(aiBrain, 'ENERGY')
-    local isSpamLandException = (uType == 'Land' and aiBrain.BrainIntel.PlayerRole.SpamPlayer and mStored > 100)
+    local isSpamLandException = (uType == 'Land'
+        and (aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1)
+        and mStored > 100)
 
     -- If we are over our allocated budget, stop here
     if currentRatio >= productionRatio and not isSpamLandException then
@@ -700,8 +702,8 @@ function FactorySpendRatioRNG(aiBrain, LocationType, uType, upgradeType, noStora
     end
 
     if uType == 'Land' then
-        -- Spam players ignore storage constraints for land units
-        if aiBrain.BrainIntel.PlayerRole.SpamPlayer then
+        -- Land-focused roles ignore storage constraints for land units.
+        if aiBrain.BrainIntel.PlayerRole.SpamPlayer or aiBrain.BrainIntel.PlayerRole.EarlyGame1v1 then
             --LOG('SpamPlayer true')
             return true 
         end
