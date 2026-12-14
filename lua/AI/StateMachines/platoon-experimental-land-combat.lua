@@ -155,6 +155,24 @@ AIExperimentalLandBehavior = Class(AIPlatoonRNG) {
             local experimentalPosition = self.ExperimentalUnit:GetPosition()
             local experimentalHealthPercent = self.ExperimentalUnit:GetHealthPercent()
             local target
+            local function isUnchangedNoPositionTarget(targetUnit)
+                local noPositionTarget = self['rngdata'].NoPositionTarget
+                if not noPositionTarget or noPositionTarget.Unit ~= targetUnit or IsDestroyed(targetUnit) then
+                    return false
+                end
+
+                local currentTargetPosition = targetUnit:GetPosition()
+                local targetDx = currentTargetPosition[1] - noPositionTarget.TargetPosition[1]
+                local targetDz = currentTargetPosition[3] - noPositionTarget.TargetPosition[3]
+                local unitDx = experimentalPosition[1] - noPositionTarget.UnitPosition[1]
+                local unitDz = experimentalPosition[3] - noPositionTarget.UnitPosition[3]
+                if targetDx * targetDx + targetDz * targetDz <= 9 and unitDx * unitDx + unitDz * unitDz <= 9 then
+                    return true
+                end
+
+                self['rngdata'].NoPositionTarget = nil
+                return false
+            end
             local acuSnipeUnit = RUtils.CheckACUSnipe(aiBrain, 'Land')
             if acuSnipeUnit and not acuSnipeUnit.Dead then
                 local targetPos = acuSnipeUnit:GetPosition()
@@ -429,8 +447,16 @@ AIExperimentalLandBehavior = Class(AIPlatoonRNG) {
                     end
                     if not target and threatTable.NavalUnitThreat.TotalThreat > 0 then
                         for _, enemyUnit in threatTable.NavalUnitThreat.Units do
-                            if not IsDestroyed(enemyUnit.Object) and not enemyUnit.Object.Tractored then
-                                local unitRange = StateUtils.GetUnitMaxWeaponRange(enemyUnit.Object) or 10
+                            local unitObject = enemyUnit.Object
+                            if not IsDestroyed(unitObject) and not unitObject.Tractored then
+                                local targetLayer = unitObject:GetCurrentLayer()
+                                if not self.ExperimentalUnit.Blueprint.CategoriesHash.ANTINAVY and (targetLayer == 'Sub' or targetLayer == 'Seabed') then
+                                    continue
+                                end
+                                if isUnchangedNoPositionTarget(unitObject) then
+                                    continue
+                                end
+                                local unitRange = StateUtils.GetUnitMaxWeaponRange(unitObject) or 10
                                 if unitRange > self['rngdata'].MaxPlatoonWeaponRange then
                                     overRangedCount = overRangedCount + 1
                                 end
@@ -438,13 +464,13 @@ AIExperimentalLandBehavior = Class(AIPlatoonRNG) {
                                     self.BuilderData = {
                                         Retreat = true,
                                         RetreatReason = 'NavalThreat',
-                                        AttackTarget = enemyUnit.Object
+                                        AttackTarget = unitObject
                                     }
                                     --self:LogDebug(string.format('Experimental has naval threat that outranges it, retreat'))
                                     self:ChangeState(self.Retreating)
                                 end
                                 if not closestUnit or (enemyUnit.Distance < closestUnitDistance and closestUnitDistance > 25) then
-                                    closestUnit = enemyUnit.Object
+                                    closestUnit = unitObject
                                     closestUnitDistance = enemyUnit.Distance
                                 end
                             end
@@ -469,6 +495,9 @@ AIExperimentalLandBehavior = Class(AIPlatoonRNG) {
             end
             if not target then
                 target, _ = StateUtils.FindExperimentalTargetRNG(aiBrain, self, self.MovementLayer, experimentalPosition)
+            end
+            if target and isUnchangedNoPositionTarget(target) then
+                target = nil
             end
             if target and not IsDestroyed(target) then
                 --LOG('We have a target from FindExperimentalTargetRNG')
@@ -649,6 +678,13 @@ AIExperimentalLandBehavior = Class(AIPlatoonRNG) {
                         IssueClearCommands({experimental})
                     end
                     local targetPosition = target:GetPosition()
+                    local targetLayer = target:GetCurrentLayer()
+                    if not experimental.Blueprint.CategoriesHash.ANTINAVY then
+                        if targetLayer == 'Sub' or targetLayer == 'Seabed' then
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
+                    end
                     local targetMaxWeaponRange = StateUtils.GetUnitMaxWeaponRange(target) or 10
                     if not maxPlatoonRange then
                         coroutine.yield(3)
@@ -657,6 +693,90 @@ AIExperimentalLandBehavior = Class(AIPlatoonRNG) {
                         return
                     end
                     local unitPos = experimental:GetPosition()
+                    local unitInWater = StateUtils.PositionInWater(unitPos)
+                    local targetInWater = StateUtils.PositionInWater(targetPosition)
+                    if not experimental.Blueprint.CategoriesHash.ANTINAVY and (unitInWater or targetInWater) then
+                        local attackPosition
+                        local tx = unitPos[1] - targetPosition[1]
+                        local tz = unitPos[3] - targetPosition[3]
+                        local targetDistance = tx * tx + tz * tz
+                        local attackRange = math.max(maxPlatoonRange - 5, 10)
+                        local attackRangeSq = attackRange * attackRange
+                        local weaponPos = StateUtils.GetDFWeaponPos(experimental)
+                        local weaponUnderWater = StateUtils.PositionInWater(weaponPos)
+                        local currentPositionClear = not aiBrain:CheckBlockingTerrain(weaponPos, targetPosition, experimental['rngdata'].WeaponArc)
+                        if targetInWater then
+                            if targetDistance <= attackRangeSq and not weaponUnderWater and currentPositionClear then
+                                attackPosition = unitPos
+                            else
+                                attackPosition = StateUtils.FindAttackPosition(
+                                    aiBrain,
+                                    experimental,
+                                    unitPos,
+                                    targetPosition,
+                                    self.MovementLayer,
+                                    'Water',
+                                    maxPlatoonRange,
+                                    experimental['rngdata'].WeaponArc
+                                )
+                                if not attackPosition then
+                                    attackPosition = StateUtils.FindAttackPosition(
+                                        aiBrain,
+                                        experimental,
+                                        unitPos,
+                                        targetPosition,
+                                        self.MovementLayer,
+                                        'Land',
+                                        maxPlatoonRange,
+                                        experimental['rngdata'].WeaponArc
+                                    )
+                                end
+                            end
+                        elseif unitInWater and targetLayer == 'Land' then
+                            if targetDistance <= attackRangeSq and not weaponUnderWater and currentPositionClear then
+                                attackPosition = unitPos
+                            else
+                                attackPosition = StateUtils.FindAttackPosition(
+                                    aiBrain,
+                                    experimental,
+                                    unitPos,
+                                    targetPosition,
+                                    self.MovementLayer,
+                                    'Land',
+                                    maxPlatoonRange,
+                                    experimental['rngdata'].WeaponArc
+                                )
+                            end
+                        end
+                        if attackPosition then
+                            if weaponUnderWater or not currentPositionClear or VDist2Sq(unitPos[1], unitPos[3], attackPosition[1], attackPosition[3]) > 9 then
+                                self.BuilderData = {
+                                    Position = attackPosition,
+                                    CutOff = 1,
+                                }
+                                self:ChangeState(self.Navigating)
+                                return
+                            end
+                        else
+                            self['rngdata'].NoPositionTarget = {
+                                Unit = target,
+                                TargetPosition = targetPosition,
+                                UnitPosition = unitPos,
+                            }
+                            local landZone = aiBrain.IntelManager:GetClosestZone(aiBrain, self, false, targetPosition, true)
+                            if landZone then
+                                self.BuilderData = {
+                                    Position = aiBrain.Zones.Land.zones[landZone].pos,
+                                    CutOff = 1,
+                                }
+                                self:ChangeState(self.Navigating)
+                                return
+                            end
+                            coroutine.yield(10)
+                            self:ChangeState(self.DecideWhatToDo)
+                            return
+                        end
+                    end
                     if StateUtils.PositionInWater(unitPos) and experimental.Blueprint.CategoriesHash.ANTINAVY then
                         maxPlatoonRange = StateUtils.GetUnitMaxWeaponRange(self.ExperimentalUnit, 'Anti Navy')
                     elseif maxPlatoonRange < self['rngdata'].MaxPlatoonWeaponRange then

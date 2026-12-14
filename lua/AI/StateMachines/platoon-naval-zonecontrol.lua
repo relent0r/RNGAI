@@ -134,6 +134,12 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                     if currentZone and not currentZone.BuilderManager.FactoryManager.LocationActive then
                         bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(self, aiBrain, primaryTarget)
                     end
+                    if not targetSafe then
+                        coroutine.yield(2)
+                        if IsDestroyed(self) then
+                            return
+                        end
+                    end
                     if targetSafe then
                         self:ChangeState(self.CombatLoop)
                         return
@@ -167,6 +173,12 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                 for k, v in attackTable do
                     local attackPosition = {v[1], GetSurfaceHeight(v[1], v[2]), v[2]}
                     local bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(self, aiBrain, false, attackPosition, 225)
+                    if not targetSafe then
+                        coroutine.yield(2)
+                        if IsDestroyed(self) then
+                            return
+                        end
+                    end
                     if not targetSafe then
                         if currentZone and not currentZone.BuilderManager.FactoryManager.LocationActive then
                             if bufferPosition and NavUtils.CanPathTo(self.MovementLayer, self.Pos, bufferPosition) then
@@ -225,6 +237,12 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                 local searchFilter = (categories.NAVAL + categories.AMPHIBIOUS + categories.HOVER + categories.STRUCTURE) - categories.INSIGNIFICANTUNIT
                 self:LogDebug(string.format('Looking for target via IMAP'))
                 targetCandidates, targetApproachPositions = StateUtils.GetClosestTargetByIMAP(aiBrain, self, self.Home, 'Naval', searchFilter, 'AntiSub', 'Water')
+                if not targetCandidates then
+                    coroutine.yield(2)
+                    if IsDestroyed(self) then
+                        return
+                    end
+                end
                 if targetCandidates then
                     self:LogDebug(string.format('targetCandidates return, looking for closest target'))
                     local closestTarget
@@ -252,6 +270,12 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                     end
                     if target and closestTargetPos and closestAttackPosition and NavUtils.CanPathTo(self.MovementLayer, self.Pos, closestAttackPosition) then
                         local bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(self, aiBrain, target, closestTargetPos, 400)
+                        if not targetSafe then
+                            coroutine.yield(2)
+                            if IsDestroyed(self) then
+                                return
+                            end
+                        end
                         if not targetSafe then
                             if currentZone and not currentZone.BuilderManager.FactoryManager.LocationActive and bufferPosition and NavUtils.CanPathTo(self.MovementLayer, self.Pos, bufferPosition) then
                                 local distX = self.Pos[1] - bufferPosition[1]
@@ -411,7 +435,7 @@ AIPlatoonNavalZoneControlBehavior = Class(AIPlatoonRNG) {
                     end
                 end
             end
-            coroutine.yield(15)
+            coroutine.yield(25)
             self:ChangeState(self.DecideWhatToDo)
             return
         end,

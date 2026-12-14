@@ -104,6 +104,12 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                     local bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(
                         self, aiBrain, primaryTarget
                     )
+                    if not targetSafe then
+                        coroutine.yield(2)
+                        if IsDestroyed(self) then
+                            return
+                        end
+                    end
                     if targetSafe then
                         self:ChangeState(self.CombatLoop)
                         return
@@ -160,6 +166,12 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                 else
                     targetCandidates, targetApproachPositions = StateUtils.GetClosestTargetByIMAP(aiBrain, self, self.Home, 'Naval', searchFilter, 'AntiSub', 'Water')
                 end
+                if not targetCandidates then
+                    coroutine.yield(2)
+                    if IsDestroyed(self) then
+                        return
+                    end
+                end
                 if targetCandidates then
                     --self:LogDebug(string.format('targetCandidates return, looking for closest target'))
                     local closestTarget
@@ -188,6 +200,12 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                     local bufferPosition, targetSafe = StateUtils.HandleUnsafeNavalTargetRNG(
                         self, aiBrain, target, closestTargetPos
                     )
+                    if not targetSafe then
+                        coroutine.yield(2)
+                        if IsDestroyed(self) then
+                            return
+                        end
+                    end
                     if targetSafe and NavUtils.CanPathTo(self.MovementLayer, self.Pos, closestAttackPosition) then
                         local rx = self.Pos[1] - closestAttackPosition[1]
                         local rz = self.Pos[3] - closestAttackPosition[3]
@@ -231,11 +249,11 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                             local rx = self.Pos[1] - v.Position[1]
                             local rz = self.Pos[3] - v.Position[3]
                             local posDistance = rx * rx + rz * rz
-                            table.insert(massMarkerRNG, {Position = v.Position, Distance = posDistance })
+                            table.insert(massMarkers, {Position = v.Position, Distance = posDistance })
                         end
                     end
                 end
-                table.sort(massMarkers,function(a,b) return a.Distance, b.Distance end)
+                table.sort(massMarkers, function(a, b) return a.Distance < b.Distance end)
                 local bestMarkerThreat = 0
                 local bestMarker
                 local bestDistSq = 99999999
@@ -308,7 +326,7 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
                 self:ChangeState(self.Navigating)
                 return
             end
-            coroutine.yield(15)
+            coroutine.yield(25)
             self:ChangeState(self.DecideWhatToDo)
             return
         end,

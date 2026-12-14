@@ -3605,6 +3605,48 @@ function GetDFWeaponPos(unit)
     return weaponPos
 end
 
+function FindAttackPosition(aiBrain, unit, startPosition, targetPosition, movementLayer, candidateLayer, weaponRange, weaponArc)
+    if not unit or unit.Dead or not startPosition or not targetPosition or not weaponRange then
+        return nil
+    end
+
+    local attackRange = math.max(weaponRange - 5, 10)
+    local attackRangeSq = attackRange * attackRange
+    local weaponPos = GetDFWeaponPos(unit)
+    local weaponOffsetX = weaponPos[1] - startPosition[1]
+    local weaponOffsetY = weaponPos[2] - startPosition[2]
+    local weaponOffsetZ = weaponPos[3] - startPosition[3]
+    local positions = NavUtils.GetPositionsInRadius(candidateLayer, targetPosition, attackRange, 10) or {}
+    local bestPosition
+    local bestDistance
+
+    for _, position in positions do
+        local targetDx = targetPosition[1] - position[1]
+        local targetDz = targetPosition[3] - position[3]
+        local targetDistanceSq = targetDx * targetDx + targetDz * targetDz
+        if targetDistanceSq <= attackRangeSq then
+            local dx = startPosition[1] - position[1]
+            local dz = startPosition[3] - position[3]
+            local distance = dx * dx + dz * dz
+            local testWeaponPos = {
+                position[1] + weaponOffsetX,
+                position[2] + weaponOffsetY,
+                position[3] + weaponOffsetZ,
+            }
+            if (not bestDistance or distance < bestDistance)
+                and not PositionInWater(testWeaponPos)
+                and NavUtils.CanPathTo(movementLayer, startPosition, position)
+                and not aiBrain:CheckBlockingTerrain(testWeaponPos, targetPosition, weaponArc)
+            then
+                bestPosition = position
+                bestDistance = distance
+            end
+        end
+    end
+
+    return bestPosition
+end
+
 -- Transport functions
 local TransportDialog = false
 function CreateTransportPool( aiBrain )

@@ -5918,9 +5918,13 @@ AIBrain = Class(RNGAIBrainClass) {
     
     EcoSelectorManagerRNG = function(self, priorityUnit, units, action, type)
         --RNGLOG('Eco selector manager for '..priorityUnit..' is '..action..' Type is '..type)
-        local engineerCats
         local totalResourceSaved = 0
-        local engineerCats = categories.STRUCTURE * (categories.ENERGYPRODUCTION + categories.TACTICALMISSILEPLATFORM + (categories.TECH3 * categories.ANTIMISSILE) + categories.MASSSTORAGE + categories.ENERGYSTORAGE + categories.SHIELD + categories.GATE + categories.OPTICS + categories.RADAR + categories.SONAR)
+        local engineerCats
+        if type == 'MASS' then
+            engineerCats = categories.STRUCTURE * (categories.ENERGYPRODUCTION + categories.TACTICALMISSILEPLATFORM + (categories.TECH3 * categories.ANTIMISSILE) + categories.MASSSTORAGE + categories.ENERGYSTORAGE + categories.SHIELD + categories.GATE + categories.OPTICS + categories.RADAR + categories.SONAR)
+        elseif type == 'ENERGY' then
+            engineerCats = categories.ALLUNITS - (categories.STRUCTURE * (categories.ENERGYPRODUCTION + categories.FACTORY + categories.MASSEXTRACTION + categories.DEFENSE))
+        end
         
         for k, v in units do
             if not v.Dead then  
