@@ -336,8 +336,11 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
             return enemyAntiNavy > platoonThreatAntiNavy * subHeavyAntiNavyOutmatchedRatio
         end
 
-        return (zone.enemyantisurfacethreat or 0) > platoonThreatAntiSurface * 1.5 or
-            (zone.enemynavalthreat or 0) > platoonThreatAntiNavy * 2.0
+        local navOutmatched = (zone.enemynavalthreat or 0) > 0
+            and platoonThreatAntiNavy > 0
+            and (zone.enemynavalthreat or 0) > platoonThreatAntiNavy * 2.0
+
+        return (zone.enemyantisurfacethreat or 0) > platoonThreatAntiSurface * 1.5 or navOutmatched
     end
 
     local function IsLocallyOutmatched(danger)
@@ -380,6 +383,10 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
     local factoryManager = builderManager and builderManager.FactoryManager
     local activeBaseZone = factoryManager and factoryManager.LocationActive
 
+    --LOG('NAV_SAFE_EVAL | zOut='..tostring(zoneOutmatched)..' lOut='..tostring(locallyOutmatched)..' rSafe='..tostring(rangeSafeToEngage)..' rAdv='..tostring(rangeAdvantage)..' eRng='..tostring(enemyRange)..' pRng='..tostring(platoonRange))
+    --LOG('NAV_SAFE_DIST | dSq='..tostring(math.floor(targetDistanceSq))..' safeSq='..tostring(math.floor(safeDistanceSq))..' pRngSq='..tostring(math.floor(platoonRangeSq))..' eTot='..tostring(targetDanger.enemyTotal)..' aTot='..tostring(targetDanger.allyTotal))
+    --LOG('NAV_SAFE_THREAT | zAS='..tostring(targetZone and targetZone.enemyantisurfacethreat)..' zNav='..tostring(targetZone and targetZone.enemynavalthreat)..' pAS='..tostring(platoonThreatAntiSurface)..' pAN='..tostring(platoonThreatAntiNavy)..' eSub='..tostring(targetDanger.enemySub))
+
     if (not zoneOutmatched and not locallyOutmatched) or rangeSafeToEngage then
         return true, false
     end
@@ -402,18 +409,22 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
         safeDistanceSq = safeDistance * safeDistance
     end
     local bestPosition
-    local bestDistanceSq
+    local bestScore
 
     for _, edge in currentZone.edges do
         local adjacentZone = edge.zone
         local candidatePos = adjacentZone and adjacentZone.pos
-        if candidatePos and adjacentZone.status ~= 'Hostile' and
+        local friendlyAntiNavy = (adjacentZone and adjacentZone.friendlyantinavythreat) or 0
+        local statusAllowsBuffer = adjacentZone and (adjacentZone.status ~= 'Hostile' or friendlyAntiNavy > 0)
+
+        if candidatePos and statusAllowsBuffer and
             (rangeAwareSurfaceFleet or not IsZoneOutmatched(adjacentZone)) then
             local dxToTarget = candidatePos[1] - targetPos[1]
             local dzToTarget = candidatePos[3] - targetPos[3]
-            local targetDistanceSq = dxToTarget * dxToTarget + dzToTarget * dzToTarget
-            if targetDistanceSq >= safeDistanceSq and
-                (not rangeAwareSurfaceFleet or targetDistanceSq <= platoonRangeSq) then
+            local candTargetDistSq = dxToTarget * dxToTarget + dzToTarget * dzToTarget
+            local withinRangeCap = (not rangeAwareSurfaceFleet) or rangeAdvantage or (candTargetDistSq <= platoonRangeSq)
+
+            if candTargetDistSq >= safeDistanceSq and withinRangeCap then
                 local candidateDanger = RUtils.GrabPosDangerRNG(
                     aiBrain, candidatePos, platoon.EnemyRadius * 0.7, platoon.EnemyRadius, true, true, false, true
                 )
@@ -421,10 +432,13 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
                     local dxFromPlatoon = candidatePos[1] - platoon.Pos[1]
                     local dzFromPlatoon = candidatePos[3] - platoon.Pos[3]
                     local distanceSq = dxFromPlatoon * dxFromPlatoon + dzFromPlatoon * dzFromPlatoon
-                    if (not bestDistanceSq or distanceSq < bestDistanceSq) and
+                    local supportBonus = 1.0 + math.min(friendlyAntiNavy / 50.0, 2.0)
+                    local effectiveScore = distanceSq / supportBonus
+
+                    if (not bestScore or effectiveScore < bestScore) and
                         NavUtils.CanPathTo(platoon.MovementLayer, platoon.Pos, candidatePos) then
                         bestPosition = candidatePos
-                        bestDistanceSq = distanceSq
+                        bestScore = effectiveScore
                     end
                 end
             end
@@ -432,6 +446,39 @@ FindSafeNavalTargetPosition = function(platoon, aiBrain, target, targetPosition)
     end
 
     return false, bestPosition or false
+end
+
+function IsZoneInOrAdjacentToRNG(aiBrain, movementLayer, zoneId, targetZoneId, position)
+    if not aiBrain or not targetZoneId then
+        return false
+    end
+    if movementLayer == 'Water' then
+        movementLayer = 'Naval'
+    end
+
+    local zoneGroup = aiBrain.Zones and aiBrain.Zones[movementLayer]
+    if position and zoneGroup and zoneGroup.index then
+        zoneId = MAP:GetZoneID(position, zoneGroup.index) or zoneId
+    end
+    if not zoneId then
+        return false
+    end
+    if zoneId == targetZoneId then
+        return true
+    end
+
+    local zone = zoneGroup and zoneGroup.zones and zoneGroup.zones[zoneId]
+    if not zone then
+        return false
+    end
+
+    for _, edge in ipairs(zone.edges or {}) do
+        if edge.zone and edge.zone.id == targetZoneId then
+            return true
+        end
+    end
+
+    return false
 end
 
 VariableKite = function(platoon, unit, target, maxPlatoonRangeOverride, checkLayer)
@@ -2411,7 +2458,7 @@ function AIBuildAdjacencyPriorityRNG(aiBrain, builder, buildingType, whatToBuild
                     --RNGLOG('EnergyTrend when going to build T1 power '..currentEnergyTrend)
                     --RNGLOG('Amount of power needed is '..(120 - currentEnergyTrend))
                     local energyNumber = 120 - currentEnergyTrend
-                    scaleCount = math.ceil(energyNumber/20)
+                    scaleCount = math.max(1, math.ceil(energyNumber/20))
                 end
             end
         end
@@ -3015,16 +3062,20 @@ end
 function GetBestPlatoonShieldPos(platoonUnits, shieldUnit, shieldPos, target, predefinedTargetPos)
     local bestPosition = nil
     local maxCoveredUnits = 0
-    local shieldRadius = (shieldUnit.Blueprint.Defense.Shield.ShieldSize - 1 or 0) / 2
+    local shieldSize = shieldUnit and shieldUnit.Blueprint and shieldUnit.Blueprint.Defense and shieldUnit.Blueprint.Defense.Shield and shieldUnit.Blueprint.Defense.Shield.ShieldSize or 0
+    local shieldRadius = math.max(0, (shieldSize - 1) / 2)
     local shieldRadiusSq = shieldRadius * shieldRadius
 
-    local shieldOffline = shieldUnit.MyShield.DepletedByEnergy or shieldUnit.MyShield.DepletedByDamage
+    local shieldOffline = shieldUnit.MyShield and (shieldUnit.MyShield.DepletedByEnergy or shieldUnit.MyShield.DepletedByDamage)
 
     if shieldOffline then
         -- Logic for when the shield is offline
         local furthestDistanceSq = 0
-        local targetPos = predefinedTargetPos or target:GetPosition()
-        local targetWeaponRange = target['rngdata'] and target['rngdata'].MaxWeaponRange or 0
+        local targetPos = predefinedTargetPos or (target and not target.Dead and target:GetPosition())
+        if not targetPos then
+            return nil
+        end
+        local targetWeaponRange = target and target['rngdata'] and target['rngdata'].MaxWeaponRange or 0
 
         -- Iterate over platoon units to find the furthest ally unit from the enemy position
         for _, unit in ipairs(platoonUnits) do
@@ -3045,13 +3096,14 @@ function GetBestPlatoonShieldPos(platoonUnits, shieldUnit, shieldPos, target, pr
             local rx = shieldPos[1] - targetPos[1]
             local rz = shieldPos[3] - targetPos[3]
             local norm = math.sqrt(rx * rx + rz * rz)
-            local fallbackPos = Vector(
-                shieldPos[1] + (rx / norm) * targetWeaponRange + 5,
-                shieldPos[2],
-                shieldPos[3] + (rz / norm) * targetWeaponRange + 5
-            )
-            --LOG('Shield is offline but cant find furtherest unit so returning a position outside the enemies weapon range')
-            bestPosition = fallbackPos
+            if norm > 0 then
+                local fallbackPos = Vector(
+                    shieldPos[1] + (rx / norm) * (targetWeaponRange + 5),
+                    shieldPos[2],
+                    shieldPos[3] + (rz / norm) * (targetWeaponRange + 5)
+                )
+                bestPosition = fallbackPos
+            end
         end
         --LOG('Shield is offline so returning furtherest unit')
         return bestPosition
@@ -3210,7 +3262,7 @@ function SearchHighestThreatFromZone(aiBrain, position, threatType)
     
         -- Check if this zone is better based on the criteria
         if not bestThreatScore or
-            threatScore > bestThreatScore or threatScore == bestThreatScore or 
+            threatScore > bestThreatScore or
             (threatScore == bestThreatScore and (not bestDistance or distance < bestDistance)) then
             
             bestZone = zone
@@ -3408,11 +3460,15 @@ function CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, maxTicks)
                 end
             else
                 -- Escape possible
-                local fleePos = RUtils.AvoidLocation(closestThreat.pos, pos, 50)
-                IssueClearCommands({eng})
-                IssueMove({eng}, fleePos)
-                eng.rngdata.lastMovePosition = fleePos
-                eng.rngdata.lastOrderTick = GetGameTick()
+                local lastMovePos = eng.rngdata.lastMovePosition
+                local alreadyFleeing = eng:IsUnitState('Moving') and lastMovePos and VDist2Sq(pos[1], pos[3], lastMovePos[1], lastMovePos[3]) > 4
+                if not alreadyFleeing then
+                    local fleePos = RUtils.AvoidLocation(closestThreat.pos, pos, 50)
+                    IssueClearCommands({eng})
+                    IssueMove({eng}, fleePos)
+                    eng.rngdata.lastMovePosition = fleePos
+                    eng.rngdata.lastOrderTick = GetGameTick()
+                end
             end
         else
             -- No immediate threats or targets
@@ -3420,7 +3476,7 @@ function CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, maxTicks)
         end
 
         tick = tick + 1
-        coroutine.yield(3)
+        coroutine.yield(5)
     end
 end
 
@@ -3688,7 +3744,7 @@ function AssignTransportToPool( unit, aiBrain )
         if TransportDialog then
             LOG("*AI DEBUG TRANSPORT "..tostring(unit.PlatoonHandle.BuilderName).." Transport "..unit.EntityId.." starts assigning to Transport Pool" )
         end
-		IssueClearCommands(unit)
+		IssueClearCommands({unit})
 		-- if not in need of repair or fuel -- We need to add ProcessAirUnits to this file and update it to put the transports into a management state machine to returns to base.
 		if not ProcessTransportUnits( unit, aiBrain ) then
             if aiBrain.TransportPool then
@@ -3725,11 +3781,9 @@ function ProcessTransportUnits( unit, aiBrain )
                 local transportPlatoon = aiBrain:MakePlatoon('None', 'None')
                 transportPlatoon.PlanName = 'TransportPlatoonRNG'
                 
-                -- Move units from Manager to Mission Platoon
-                for _, unit in assignment.Units do
-                    unit.InUse = true
-                    aiBrain:AssignUnitsToPlatoon(transportPlatoon, {unit}, 'Support', 'None')
-                end
+                -- Move unit to Mission Platoon
+                unit.InUse = true
+                aiBrain:AssignUnitsToPlatoon(transportPlatoon, {unit}, 'Support', 'None')
 
                 local request = {
                     StateWanted = 'Refit'
@@ -4421,4 +4475,189 @@ function GetIntelGridAvoidanceRNG(aiBrain, pos, layer, buffer, threatThreshold)
     local avoidY = (isAir or isWater) and GetSurfaceHeight(avoidX, avoidZ) or GetTerrainHeight(avoidX, avoidZ)
 
     return false, { avoidX, avoidY, avoidZ }, totalThreat
+end
+
+--- Evaluates nearby enemy threats while an engineer platoon is moving/capturing or actively building.
+--- Reclaims adjacent scouts/engineers/touching units, holds ground near zone center or when defended/almost finished,
+--- and returns the requested state transition name (plus optional retreatContext on evasion).
+---@param aiBrain AIBrain
+---@param eng Unit
+---@param platPos Vector
+---@param isBuilding boolean
+---@return string|nil nextState
+---@return table|nil retreatContext
+function HandleConstructingThreatRNG(aiBrain, eng, platPos, isBuilding)
+    local scanRadius = isBuilding and 35 or 30
+    if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, scanRadius, 'Enemy') == 0 then
+        return nil
+    end
+
+    local enemyUnits = GetUnitsAroundPoint(aiBrain, categories.LAND * categories.MOBILE, platPos, scanRadius, 'Enemy')
+    if not enemyUnits then
+        return nil
+    end
+
+    local zoneId = MAP:GetZoneID(platPos, aiBrain.Zones.Land.index)
+    local currentZone = zoneId and aiBrain.Zones.Land.zones[zoneId]
+    local nearZoneCenter = false
+    if currentZone and currentZone.pos then
+        local zx = platPos[1] - currentZone.pos[1]
+        local zz = platPos[3] - currentZone.pos[3]
+        nearZoneCenter = (zx * zx + zz * zz) <= 1600
+    end
+
+    local danger
+    local fractionComplete = (isBuilding and eng.UnitBeingBuilt and not eng.UnitBeingBuilt.Dead) and eng.UnitBeingBuilt:GetFractionComplete() or 0
+
+    for _, unit in enemyUnits do
+        if not unit or unit.Dead then
+            continue
+        end
+        local enemyUnitPos = unit:GetPosition()
+        local distSq = VDist3Sq(platPos, enemyUnitPos)
+
+        if EntityCategoryContains(categories.SCOUT + categories.ENGINEER * (categories.TECH1 + categories.TECH2) - categories.COMMAND, unit) then
+            if distSq < 156 and unit:GetFractionComplete() == 1 and not unit:IsUnitState('Attached') then
+                local oldUnitBeingBuilt = eng.UnitBeingBuilt
+                eng.CustomState = true
+                IssueClearCommands({eng})
+                IssueReclaim({eng}, unit)
+                coroutine.yield(40)
+                local idleTimeout = 0
+                while not unit.Dead and VDist3Sq(platPos, enemyUnitPos) < 156 do
+                    if not eng:IsUnitState('Reclaiming') then
+                        IssueReclaim({eng}, unit)
+                    end
+                    coroutine.yield(20)
+                    idleTimeout = idleTimeout + 1
+                    if idleTimeout > 15 then
+                        break
+                    end
+                end
+                eng.CustomState = nil
+                if oldUnitBeingBuilt and not oldUnitBeingBuilt.Dead and oldUnitBeingBuilt:GetFractionComplete() < 1.0 then
+                    eng.UnitBeingBuilt = oldUnitBeingBuilt
+                    IssueGuard({eng}, oldUnitBeingBuilt)
+                    coroutine.yield(10)
+                    return 'Constructing'
+                end
+                return 'PerformBuildTask'
+            end
+        elseif EntityCategoryContains(categories.LAND * categories.MOBILE - categories.SCOUT, unit) then
+            if distSq < 156 and unit:GetFractionComplete() == 1 then
+                IssueClearCommands({eng})
+                IssueReclaim({eng}, unit)
+                coroutine.yield(60)
+                return 'PerformBuildTask'
+            end
+
+            local enemyRange = GetUnitMaxWeaponRange(unit) or 20
+            local threatReach = enemyRange + (nearZoneCenter and 5 or 10)
+            if distSq <= (threatReach * threatReach) then
+                if not danger then
+                    danger = RUtils.GrabPosDangerRNG(aiBrain, platPos, 40, 40, true, false, false, true)
+                end
+                local allyDefense = (danger.allySurface or 0) + (danger.allyStructure or 0)
+                local enemyThreat = (danger.enemySurface or 0) + (danger.enemyStructure or 0)
+                local engHealth = eng:GetHealthPercent()
+
+                if allyDefense >= enemyThreat * 1.1 and engHealth > 0.35 then
+                    continue
+                end
+                if isBuilding and fractionComplete >= 0.5 and engHealth > 0.4 and enemyThreat <= math.max(10, allyDefense * 1.5) then
+                    continue
+                end
+
+                local retreatContext = {
+                    EnemyPos = enemyUnitPos,
+                    EnemyRange = enemyRange,
+                    StructureProgress = fractionComplete,
+                    NearZoneCenter = nearZoneCenter,
+                    RetreatTime = GetGameTimeSeconds(),
+                }
+                IssueClearCommands({eng})
+                IssueMove({eng}, RUtils.AvoidLocation(enemyUnitPos, platPos, 50))
+                coroutine.yield(60)
+                return 'PerformBuildTask', retreatContext
+            end
+        end
+    end
+
+    return nil
+end
+
+function FindSafeProgressWaypointRNG(aiBrain, platoon, goalPosition, enemyPosition, enemyRange, stepDistance)
+    if not aiBrain or not platoon or not platoon.Pos then
+        return false
+    end
+
+    local startX = platoon.Pos[1]
+    local startZ = platoon.Pos[3]
+    local moveDistance = stepDistance or platoon.EnemyRadius or 60
+    local safeDistance = enemyRange and (enemyRange + 10) or 0
+    local safeDistanceSq = safeDistance * safeDistance
+
+    local hasGoal = goalPosition ~= nil
+    local goalX = hasGoal and goalPosition[1] or nil
+    local goalZ = hasGoal and goalPosition[3] or nil
+    local goalDirX = hasGoal and (goalX - startX) or nil
+    local goalDirZ = hasGoal and (goalZ - startZ) or nil
+
+    local hasEnemy = enemyPosition ~= nil
+    local enemyX = hasEnemy and enemyPosition[1] or nil
+    local enemyZ = hasEnemy and enemyPosition[3] or nil
+    local currentEnemyDistSq = hasEnemy and VDist2Sq(startX, startZ, enemyX, enemyZ) or nil
+
+    local bestPos
+    local bestGoalDistSq
+    local bestEnemyDistSq
+
+    -- 8 directions (45-degree steps); tune count/step if needed
+    local angleStep = (2 * math.pi) / 8
+    for i = 0, 7 do
+        local angle = i * angleStep
+        local candX = startX + math.cos(angle) * moveDistance
+        local candZ = startZ + math.sin(angle) * moveDistance
+
+        local forwardOk = true
+        if hasGoal and not hasEnemy then
+            local deltaX = candX - startX
+            local deltaZ = candZ - startZ
+            forwardOk = (deltaX * goalDirX + deltaZ * goalDirZ) >= 0
+        end
+
+        local enemyOk = true
+        local candEnemyDistSq
+        if forwardOk and hasEnemy then
+            candEnemyDistSq = VDist2Sq(candX, candZ, enemyX, enemyZ)
+            if safeDistance > 0 then
+                enemyOk = candEnemyDistSq >= safeDistanceSq or candEnemyDistSq > currentEnemyDistSq
+            else
+                enemyOk = candEnemyDistSq >= currentEnemyDistSq
+            end
+        end
+        if forwardOk and enemyOk then
+            local candGoalDistSq = hasGoal and VDist2Sq(candX, candZ, goalX, goalZ) or 0
+            local isBetter = false
+
+            if not bestPos then
+                isBetter = true
+            elseif hasEnemy then
+                if candEnemyDistSq > bestEnemyDistSq or
+                    (candEnemyDistSq == bestEnemyDistSq and hasGoal and candGoalDistSq < bestGoalDistSq) then
+                    isBetter = true
+                end
+            elseif hasGoal and candGoalDistSq < bestGoalDistSq then
+                isBetter = true
+            end
+
+            if isBetter then
+                bestPos = { candX, GetTerrainHeight(candX, candZ), candZ } -- Confirm height/passability check below
+                bestGoalDistSq = candGoalDistSq
+                bestEnemyDistSq = candEnemyDistSq
+            end
+        end
+    end
+    --LOG(string.format('[SafeProgressWaypointRNG] platoon=%s start=(%s,%s) goal=(%s,%s) enemy=(%s,%s) range=%s step=%s best=(%s,%s) bestEnemySq=%s bestGoalSq=%s', tostring(platoon), tostring(startX), tostring(startZ), tostring(goalX), tostring(goalZ), tostring(enemyX), tostring(enemyZ), tostring(enemyRange), tostring(moveDistance), tostring(bestPos and bestPos[1]), tostring(bestPos and bestPos[3]), tostring(bestEnemyDistSq), tostring(bestGoalDistSq)))
+    return bestPos or false
 end

@@ -416,6 +416,11 @@ AIPlatoonAdaptiveReclaimBehavior = Class(AIPlatoonRNG) {
                                 local lerpPosition = RUtils.lerpy(engPos, closestReclaim.CachePosition, {reclaimDist, reclaimDist - 4})
                                 IssueMove({eng}, lerpPosition)
                             end
+                            if eng:IsUnitState("Moving") then
+                                if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, engPos, 45, 'Enemy') > 0 then
+                                    StateUtils.CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, 100)
+                                end
+                            end
                             coroutine.yield(10)
                         end
                         self:LogDebug(string.format('We should be setting the following table key to nil '..tostring(closestReclaimKey)))
@@ -563,23 +568,7 @@ AIPlatoonAdaptiveReclaimBehavior = Class(AIPlatoonRNG) {
                         end
                         if eng:IsUnitState("Moving") then
                             if GetNumUnitsAroundPoint(aiBrain, categories.LAND * categories.ENGINEER * (categories.TECH1 + categories.TECH2), engPos, 10, 'Enemy') > 0 then
-                                local enemyEngineer = GetUnitsAroundPoint(aiBrain, categories.LAND * categories.ENGINEER * (categories.TECH1 + categories.TECH2), engPos, 10, 'Enemy')
-                                if enemyEngineer then
-                                    local enemyEngPos
-                                    for _, unit in enemyEngineer do
-                                        if unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                            enemyEngPos = unit:GetPosition()
-                                            local dx = engPos[1] - enemyEngPos[1]
-                                            local dz = engPos[3] - enemyEngPos[3]
-                                            local enemyEngPos = dx * dx + dz * dz
-                                            if enemyEngPos < 100 then
-                                                IssueClearCommands({eng})
-                                                IssueReclaim({eng}, enemyEngineer[1])
-                                                break
-                                            end
-                                        end
-                                    end
-                                end
+                                StateUtils.CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, 100)
                             end
                         end
                         coroutine.yield(25)
@@ -1451,42 +1440,7 @@ AIPlatoonAdaptiveReclaimBehavior = Class(AIPlatoonRNG) {
                 local platPos = self:GetPlatoonPosition()
                 if eng:IsUnitState("Moving") or eng:IsUnitState("Capturing") then
                     if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 30, 'Enemy') > 0 then
-                        local enemyUnits = aiBrain:GetUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 30, 'Enemy')
-                        if enemyUnits then
-                            local enemyUnitPos
-                            for _, unit in enemyUnits do
-                                enemyUnitPos = unit:GetPosition()
-                                if EntityCategoryContains(categories.SCOUT + categories.ENGINEER * (categories.TECH1 + categories.TECH2) - categories.COMMAND, unit) then
-                                    if unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                        if VDist3Sq(platPos, enemyUnitPos) < 156 then
-                                            IssueClearCommands({eng})
-                                            IssueReclaim({eng}, unit)
-                                            coroutine.yield(60)
-                                            self:ChangeState(self.DecideWhatToDo)
-                                            return
-                                        end
-                                    end
-                                elseif EntityCategoryContains(categories.LAND * categories.MOBILE - categories.SCOUT, unit) then
-                                    --RNGLOG('MexBuild found enemy unit, try avoid it')
-                                    if VDist3Sq(platPos, enemyUnitPos) < 156 and unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                        --RNGLOG('MexBuild found enemy engineer or scout, try reclaiming')
-                                        IssueClearCommands({eng})
-                                        IssueReclaim({eng}, unit)
-                                        coroutine.yield(60)
-                                        coroutine.yield(10)
-                                        self:ChangeState(self.DecideWhatToDo)
-                                        return
-                                    else
-                                        IssueClearCommands({eng})
-                                        IssueMove({eng}, RUtils.AvoidLocation(enemyUnitPos, platPos, 50))
-                                        coroutine.yield(60)
-                                        coroutine.yield(10)
-                                        self:ChangeState(self.DecideWhatToDo)
-                                        return
-                                    end
-                                end
-                            end
-                        end
+                        StateUtils.CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, 100)
                     end
                 end
                 coroutine.yield(20)

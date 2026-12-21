@@ -4516,8 +4516,6 @@ AIBrain = Class(RNGAIBrainClass) {
             self.BrainIntel.IMAPConfig.IMAPSize = 256
             self.BrainIntel.IMAPConfig.Rings = 0
         end
-        self.IMAPConfig = {}
-        self.IMAPConfig.Rings = self.BrainIntel.IMAPConfig.Rings
     end,
 
     TacticalMonitorRNG = function(self, ALLBPS)

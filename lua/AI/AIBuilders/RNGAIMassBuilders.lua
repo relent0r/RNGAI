@@ -592,7 +592,7 @@ BuilderGroup {
                 BaseTemplate = 'CappedExtractorTemplate',
                 BuildClose = false,
                 CappingTemplate = true,
-                Categories = categories.MASSEXTRACTION * (categories.TECH2 + categories.TECH3),
+                Categories = categories.MASSEXTRACTION * categories.STRUCTURE,
                 Radius = 80,
                 NearDefensivePoints = false,
                 BuildStructures = {

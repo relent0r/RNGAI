@@ -110,7 +110,14 @@ AIPlatoonLandScoutBehavior = Class(AIPlatoonRNG) {
                         else
                             StateUtils.IssueNavigationMove(scout, zonePos)
                             coroutine.yield(40)
-                            self.BuilderData = {}
+                            if self.BuilderData and self.BuilderData.SupportUnit and not self.BuilderData.SupportUnit.Dead then
+                                LOG('We had a support unit so we should try to keep it in the builder data')
+                                self.BuilderData = {
+                                    SupportUnit = self.BuilderData.SupportUnit,
+                                }
+                            else
+                                self.BuilderData = {}
+                            end
                             --self:LogDebug(string.format('Zone is close, moving to marker'))
                             self:ChangeState(self.DecideWhatToDo)
                             return
@@ -970,34 +977,20 @@ LandScoutThreatThread = function(aiBrain, platoon)
                         coroutine.yield(10)
                         break
                     elseif platoon.StateName == 'Retreating' and not v.Dead then
-                        local enemyUnitRange = v['rngdata'].MaxWeaponRange or 20
-                        local threatDistance = math.max(0, enemyDistance - (enemyUnitRange * enemyUnitRange))
                         local oldEnemy = platoon.BuilderData.RetreatFrom
                         if oldEnemy and not IsDestroyed(oldEnemy) then
+                            local enemyUnitRange = v['rngdata'].MaxWeaponRange or 20
+                            local threatDistance = math.max(0, enemyDistance - (enemyUnitRange * enemyUnitRange))
                             local oldEnemyPos = oldEnemy:GetPosition()
                             local cx = platPos[1] - oldEnemyPos[1]
                             local cz = platPos[3] - oldEnemyPos[3]
                             local oldEnemyDistance = cx * cx + cz * cz
                             local oldEnemyRange = oldEnemy['rngdata'] and oldEnemy['rngdata'].MaxWeaponRange or 20
-                            local oldThreatDistance = math.max(0, oldEnemyDistance - oldEnemyRange)
-                            if threatDistance < oldThreatDistance then
-                                if platoon.BuilderData.SupportUnit and not platoon.BuilderData.SupportUnit.Dead then
-                                    supportUnit = platoon.BuilderData.SupportUnit
-                                end
-                                if platoon.BuilderData.SupportPlatoon and not IsDestroyed(platoon.BuilderData.SupportPlatoon) then
-                                    supportPlatoon = platoon.BuilderData.SupportPlatoon
-                                end
-                                if platoon.BuilderData.ScoutType then
-                                    scoutType = platoon.BuilderData.ScoutType
-                                end
+                            local oldThreatDistance = math.max(0, oldEnemyDistance - (oldEnemyRange * oldEnemyRange))
+                            --LOG(string.format('ScoutRetreatCheck eid=%s oldEid=%s dist=%.1f oldDist=%.1f rng=%s oldRng=%s thr=%.1f oldThr=%.1f', tostring(v.EntityId), tostring(oldEnemy.EntityId), enemyDistance, oldEnemyDistance, tostring(enemyUnitRange), tostring(oldEnemyRange), threatDistance, oldThreatDistance))
+                            if v ~= oldEnemy and threatDistance < oldThreatDistance then
                                 platoon.retreatTarget = v
-                                platoon.BuilderData = {
-                                    Position = unitPos,
-                                    ScoutType = scoutType or nil,
-                                    RetreatFrom = v,
-                                    SupportUnit = supportUnit or nil,
-                                    SupportPlatoon = supportPlatoon or nil
-                                }
+                                platoon.BuilderData = { Position = unitPos, ScoutType = platoon.BuilderData.ScoutType, RetreatFrom = v, RetreatFromWeaponRange = enemyUnitRange, SupportUnit = platoon.BuilderData.SupportUnit, SupportPlatoon = platoon.BuilderData.SupportPlatoon, OriginLocation = platoon.BuilderData.OriginLocation }
                                 coroutine.yield(1)
                                 break
                             end

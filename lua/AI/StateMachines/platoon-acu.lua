@@ -312,7 +312,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     local closestThreatPathClipped = false
                     local closestThreatIsDirectFireDefense = closestThreatUnit and closestThreatUnit.Blueprint.CategoriesHash.DEFENSE and closestThreatUnit.Blueprint.CategoriesHash.DIRECTFIRE and not closestThreatUnit.Blueprint.CategoriesHash.ANTIAIR
                     if closestThreatUnit and pathDefenseCount and pathDefenseCount > 0 then
-                        closestThreatPathClipped = RUtils.IsPathClippingPd(cdr.Position, closestThreatUnit:GetPosition(), pathDefenseTargets, pathDefenseCount, closestThreatUnit)
+                        closestThreatPathClipped = RUtils.IsPathClippingDangerousTargets(cdr.Position, closestThreatUnit:GetPosition(), pathDefenseTargets, pathDefenseCount, closestThreatUnit)
                     end
                     if closestThreatUnit and not closestThreatPathClipped and (not closestThreatIsDirectFireDefense or target == closestThreatUnit) then
                         self.BuilderData = {
@@ -334,7 +334,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                         local ignoreTarget = false
                         local pathClipped = false
                         if pathDefenseCount and pathDefenseCount > 0 then
-                            pathClipped = RUtils.IsPathClippingPd(cdr.Position, closestUnitPosition, pathDefenseTargets, pathDefenseCount)
+                            pathClipped = RUtils.IsPathClippingDangerousTargets(cdr.Position, closestUnitPosition, pathDefenseTargets, pathDefenseCount)
                             if pathClipped then
                                 ignoreTarget = true
                             end
@@ -893,7 +893,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 local closestThreatPathClipped = false
                 local closestThreatIsDirectFireDefense = closestThreatUnit and closestThreatUnit.Blueprint.CategoriesHash.DEFENSE and closestThreatUnit.Blueprint.CategoriesHash.DIRECTFIRE and not closestThreatUnit.Blueprint.CategoriesHash.ANTIAIR
                 if closestThreatUnit and pathDefenseCount and pathDefenseCount > 0 then
-                    closestThreatPathClipped = RUtils.IsPathClippingPd(cdr.Position, closestThreatUnit:GetPosition(), pathDefenseTargets, pathDefenseCount, closestThreatUnit)
+                    closestThreatPathClipped = RUtils.IsPathClippingDangerousTargets(cdr.Position, closestThreatUnit:GetPosition(), pathDefenseTargets, pathDefenseCount, closestThreatUnit)
                 end
                 if closestThreatUnit and acuRisk and not closestThreatPathClipped and (not closestThreatIsDirectFireDefense or target == closestThreatUnit) then
                     --LOG('ACU Risk, we should be attack retreating')
@@ -1050,17 +1050,37 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     local ignoreTarget = false
                     local pathClipped = false
                     if pathDefenseCount and pathDefenseCount > 0 then
-                        pathClipped = RUtils.IsPathClippingPd(cdr.Position, closestUnitPosition, pathDefenseTargets, pathDefenseCount)
+                        pathClipped = RUtils.IsPathClippingDangerousTargets(cdr.Position, closestUnitPosition, pathDefenseTargets, pathDefenseCount)
                         if pathClipped then
                             ignoreTarget = true
                         end
                     end
-                    local positionThreat = false
                     if not ignoreTarget then
-                        positionThreat = GetThreatAtPosition(brain, closestUnitPosition, brain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') or 0
-                        if positionThreat > cdr.ThreatLimit * 1.5 then
+                        local closeToAcu = closestThreatDistance <= 8100 -- 90 units squared
+                        local unitHomeDistSq
+                        if cdr.CDRHome then
+                            local hx = closestUnitPosition[1] - cdr.CDRHome[1]
+                            local hz = closestUnitPosition[3] - cdr.CDRHome[3]
+                            unitHomeDistSq = hx * hx + hz * hz
+                        end
+                        local threateningHome = unitHomeDistSq and (unitHomeDistSq <= 14400 or unitHomeDistSq < closestThreatDistance)
+                        if not closeToAcu and not threateningHome then
                             ignoreTarget = true
                         end
+                    end
+                    local positionThreat = 0
+                    if not ignoreTarget then
+                        positionThreat = GetThreatAtPosition(brain, closestUnitPosition, brain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') or 0
+                        local friendlyZoneThreat = ACUFunc.GetZoneAndAdjacentFriendlyAntiSurfaceThreat(brain, closestUnitPosition, cdr, 160)
+                        local effectiveThreatLimit = ((cdr.ThreatLimit or 0) * 1.5) + (friendlyZoneThreat * 0.75)
+                        if positionThreat > effectiveThreatLimit then
+                            ignoreTarget = true
+                        end
+                    end
+                    local closestBp = closestThreatUnit and not closestThreatUnit.Dead and closestThreatUnit.Blueprint
+                    local isNavalUnit = closestBp and closestBp.CategoriesHash and closestBp.CategoriesHash.NAVAL
+                    if isNavalUnit and positionThreat <= 0 then
+                        ignoreTarget = true
                     end
                     if not ignoreTarget then
                         self.BuilderData = {
@@ -1188,6 +1208,32 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                                 self:ChangeState(self.Navigating)
                                 return
                             end
+                        end
+                    end
+                end
+            end
+            if not self.BuilderData.Expansion and not self.BuilderData.DefendExpansion and self.ZoneID then
+                local expansionCount = 0
+                for k, manager in brain.BuilderManagers do
+                    if manager.FactoryManager.LocationActive and manager.Layer ~= 'Water' and not RNGTableEmpty(manager.FactoryManager.FactoryList) and k ~= self.LocationType then
+                        expansionCount = expansionCount + 1
+                    end
+                end
+                if expansionCount < 7 then
+                    if ACUFunc.ShouldExpandDecision(brain, self, cdr, self.ZoneID) then
+                        local zone = brain.Zones.Land.zones[self.ZoneID]
+                        if zone and zone.pos then
+                            self.BuilderData = { 
+                                Expansion = true, 
+                                Position = zone.pos, 
+                                ExpansionData = self.ZoneID, 
+                                CutOff = 225,
+                                ExpansionCountOverride = true,
+                            }
+                            zone.engineerplatoonallocated = self
+                            zone.lastexpansionattempt = GetGameTimeSeconds()
+                            self:ChangeState(self.Expand)
+                            return
                         end
                     end
                 end
@@ -1881,23 +1927,25 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 if self.BuilderData.Construction.BuildStructures then
                     eng.EngineerBuildQueue = {}
                     local factionIndex = ACUFunc.GetEngineerFactionIndexRNG(eng)
-                    local templateKey
-                    local baseTmplFile
-                    if factionIndex < 5 then
-                        if self.BuilderData.Construction.BaseTemplateFile and self.BuilderData.Construction.BaseTemplate then
+                    local defaultBaseFile = '/lua/BaseTemplates.lua'
+                    local baseTmplFile = import(defaultBaseFile)
+                    local templateKey = 'BaseTemplates'
+
+                    if factionIndex < 5 and self.BuilderData.Construction.BaseTemplate then
+                        local candidateFile = self.BuilderData.Construction.BaseTemplateFile or defaultBaseFile
+                        local importedFile = import(candidateFile)
+                        if importedFile and importedFile[self.BuilderData.Construction.BaseTemplate] then
+                            baseTmplFile = importedFile
                             templateKey = self.BuilderData.Construction.BaseTemplate
-                            baseTmplFile = import(self.BuilderData.Construction.BaseTemplateFile or '/lua/BaseTemplates.lua')
-                        else
-                            templateKey = 'BaseTemplates'
-                            baseTmplFile = import('/lua/BaseTemplates.lua')
                         end
-                    else
-                        templateKey = 'BaseTemplates'
-                        baseTmplFile = import('/lua/BaseTemplates.lua')
                     end
+
+                    local baseTmplTable = baseTmplFile[templateKey] or import(defaultBaseFile).BaseTemplates
+                    local baseTmpl = baseTmplTable[factionIndex] or baseTmplTable[1]
+
                     local buildingTmplFile = import(self.BuilderData.Construction.BuildingTemplateFile or '/lua/BuildingTemplates.lua')
-                    local buildingTmpl = buildingTmplFile[('BuildingTemplates')][factionIndex]
-                    local baseTmpl = baseTmplFile[(self.BuilderData.Construction.BaseTemplate or 'BaseTemplates')][factionIndex]
+                    local buildingTmplTable = buildingTmplFile.BuildingTemplates or {}
+                    local buildingTmpl = buildingTmplTable[factionIndex] or buildingTmplTable[1]
                     local buildStructures = self.BuilderData.Construction.BuildStructures
                     if self.BuilderData.Construction.OrderedTemplate then
                         local location = brain:FindPlaceToBuild('T2EnergyProduction', 'uab1201', baseTmplFile[templateKey][factionIndex], true, eng, nil, engPos[1], engPos[3])
@@ -2869,6 +2917,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                 self.BuilderData = {
                     Position = zonePos,
                     ZoneRetreat  = true,
+                    PostRetreatExpandZone = zoneRetreat,
                     CutOff = 144,
                     Retreat = true
                 }
@@ -2981,7 +3030,7 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                             end
                         end
                     end
-                    if expansionCount < 2 then
+                    if expansionCount < 2 or builderData.ExpansionCountOverride then
                         if not brain.BuilderManagers['LAND_ZONE_'..object.id] then
                             brain:AddBuilderManagers(object.pos, 60, 'LAND_ZONE_'..object.id, true)
                             local baseValues = {}

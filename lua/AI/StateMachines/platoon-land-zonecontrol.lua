@@ -48,6 +48,11 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
             local aiBrain = self:GetBrain()
             self.MergeType = 'LandMergeStateMachine'
             self.ZoneType = self.PlatoonData.ZoneType or 'control'
+            local raidTime = GetGameTimeSeconds() < 210
+            if raidTime then
+                self.ZoneType = 'raid'
+                self.Raid = true
+            end
             self:LogDebug(string.format('Zone type is '..tostring(self.ZoneType)))
             if aiBrain.EnemyIntel.LandPhase > 1 then
                 self.EnemyRadius = math.max(self['rngdata'].MaxPlatoonWeaponRange+35, 85)
@@ -67,10 +72,6 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                 self.LocationType = 'MAIN'
             end
             self.PlatoonLimit = self.PlatoonData.PlatoonLimit or 18
-            if self.PlatoonData.EarlyRaid then
-                self:LogDebug(string.format('This is an early raid platoon'))
-                self.Raid = true
-            end
             self:LogDebug(string.format('This platoon has a control type of '..(self.ZoneType)))
             self.Home = aiBrain.BuilderManagers[self.LocationType].Position
             self.ScoutSupported = true
@@ -100,10 +101,8 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                 return
             end
             local threatMultiplier = 1.0
-            if self.ZoneType == 'raid' then
-                threatMultiplier = 0.9
-            end
-            if self.Raid then
+            local raidPlatoon = self.Raid or self.ZoneType == 'raid'
+            if raidPlatoon then
                 threatMultiplier = 0.7
             end
             if aiBrain.BrainIntel.SuicideModeActive and aiBrain.BrainIntel.SuicideModeTarget and not aiBrain.BrainIntel.SuicideModeTarget.Dead then
@@ -134,13 +133,29 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
             end
             local enemyACU, enemyACUDistance = StateUtils.GetClosestEnemyACU(aiBrain, self.Pos)
             local threat=RUtils.GrabPosDangerRNG(aiBrain,self.Pos,self.EnemyRadius * 0.7,self.EnemyRadius, true, false, true, true, 400)
+            local raidDefendingBase
+            if raidPlatoon then
+                --LOG(string.format('[RaidDiag] type=%s early=%s raid=%s zone=%s main=%s pos=%s allySurf=%s enemySurf=%s enemyStruct=%s allyRange=%s enemyRange=%s', tostring(self.ZoneType), tostring(self.PlatoonData.EarlyRaid), tostring(self.Raid), tostring(self.ZoneID), tostring(aiBrain.BuilderManagers['MAIN'].ZoneID), tostring(self.Pos), tostring(threat.allySurface), tostring(threat.enemySurface), tostring(threat.enemyStructure), tostring(threat.allyrange), tostring(threat.enemyrange)))
+                local mainZoneID = aiBrain.BuilderManagers['MAIN'] and aiBrain.BuilderManagers['MAIN'].ZoneID
+                raidDefendingBase = raidPlatoon and StateUtils.IsZoneInOrAdjacentToRNG(aiBrain, 'Land', self.ZoneID, mainZoneID, self.Pos)
+                if not raidDefendingBase and ((threat.enemySurface or 0) > 0 or (threat.enemyStructure or 0) > 0) then
+                    self.retreat = true
+                    self:ChangeState(self.Retreating)
+                    return
+                end
+            end
             if threat.enemySurface > 0 and threat.enemyAir > 0 and self.CurrentPlatoonThreatAntiAir == 0 and threat.allyAir == 0 then
                 --self:LogDebug(string.format('DecideWhatToDo we have no antiair threat and there are air units around'))
                 local closestBase = StateUtils.GetClosestBaseRNG(aiBrain, self, self.Pos)
                 local label = NavUtils.GetLabel('Land', self.Pos)
                 aiBrain:PlatoonReinforcementRequestRNG(self, 'AntiAir', closestBase, label)
             end
-            if threat.allySurface and threat.enemySurface and threat.allySurface*threatMultiplier < (threat.enemyStructure + threat.enemySurface) and threat.allySurface < 450 or self.Raid and threat.allyrange < threat.enemyrange then
+            if not raidDefendingBase and (
+                threat.allySurface and threat.enemySurface and
+                threat.allySurface * threatMultiplier < (threat.enemyStructure + threat.enemySurface) and
+                threat.allySurface < 450 or
+                raidPlatoon and threat.allyrange < threat.enemyrange
+            ) then
                 if threat.enemyStructure > 0 and threat.allyrange > threat.enemyrange and threat.allySurface*2 > (threat.enemySurface - threat.enemyStructure) then
                     rangedAttack = true
                 elseif threat.allyrange > threat.enemyrange and threat.allySurface*3 > threat.enemySurface then
@@ -154,7 +169,7 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                     return
                 end
             else
-                if threat.allyACU > 0 and threat.enemyStructure > 0 and not table.empty(threat.enemyStructureUnits) then
+                if not raidDefendingBase and threat.allyACU > 0 and threat.enemyStructure > 0 and not table.empty(threat.enemyStructureUnits) then
                     for _, v in threat.enemyStructureUnits do
                         if not v.Dead then
                             local structurePos = v:GetPosition()
@@ -178,7 +193,7 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                         end
                     end
                 end
-                if threat.allySurface > threat.enemySurface and threat.allyRadiusThreat > 0 and threat.enemySurface > threat.allyRadiusThreat then
+                if not raidDefendingBase and threat.allySurface > threat.enemySurface and threat.allyRadiusThreat > 0 and threat.enemySurface > threat.allyRadiusThreat then
                     self:LogDebug(string.format('DecideWhatToDo enemy threat is greater than our short radius threat but we have more actual threat'))
                     self.retreat=true
                     self:ChangeState(self.Retreating)
@@ -186,7 +201,7 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                 end
                 self.retreat=false
             end
-            if enemyACU and enemyACU.GetPosition and enemyACUDistance < 1225 then
+            if not raidDefendingBase and enemyACU and enemyACU.GetPosition and enemyACUDistance < 1225 then
                 local enemyPos = enemyACU:GetPosition()
                 local rx = self.Pos[1] - enemyPos[1]
                 local rz = self.Pos[3] - enemyPos[3]
@@ -300,6 +315,14 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                 end
             end
             local targetZone
+            if raidPlatoon and self.RaidObjective then
+                local objectiveZone = aiBrain.Zones.Land.zones[self.RaidObjective.TargetZone]
+                if objectiveZone and objectiveZone.pos then
+                    targetZone = self.RaidObjective.TargetZone
+                else
+                    self.RaidObjective = nil
+                end
+            end
             if not targetZone then
                 if self.PlatoonData.EarlyRaid then
                     self:LogDebug(string.format('Early Raid Platoon'))
@@ -359,36 +382,40 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                     --LOG('Zone selected with GetBestZoneForPlatoon : '..tostring(targetZone)..' with zone type '..tostring(self.ZoneType))
                     self:LogDebug(string.format('Looked for zone at the current label'))
                 end
-                if targetZone then
-                    self:LogDebug(string.format('Zone Type is '..tostring(self.ZoneType)..', TargetZone is '..tostring(targetZone)..' our home zone is '..tostring(aiBrain.BuilderManagers[self.LocationType].ZoneID)))
-                    if targetZone == self.LastTargetZone then
-                        local zonePosition = aiBrain.Zones.Land.zones[targetZone].pos
-                        local rx = self.Pos[1] - zonePosition[1]
-                        local rz = self.Pos[3] - zonePosition[3]
-                        local currentZoneDistance = rx * rx + rz * rz
-                        if currentZoneDistance < 1225 then
-                            self:LogDebug(string.format('Zone detected was our starting base, go to loiter mode'))
-                            self.BuilderData = {
-                                TargetZone = targetZone,
-                                Position = aiBrain.Zones.Land.zones[targetZone].pos,
-                                CutOff = 400
-                            }
-                            self:ChangeState(self.ZoneLoiter)
-                            return
-                        end
+            end
+            if targetZone then
+                self:LogDebug(string.format('Zone Type is '..tostring(self.ZoneType)..', TargetZone is '..tostring(targetZone)..' our home zone is '..tostring(aiBrain.BuilderManagers[self.LocationType].ZoneID)))
+                if targetZone == self.LastTargetZone then
+                    local zonePosition = aiBrain.Zones.Land.zones[targetZone].pos
+                    local rx = self.Pos[1] - zonePosition[1]
+                    local rz = self.Pos[3] - zonePosition[3]
+                    local currentZoneDistance = rx * rx + rz * rz
+                    if currentZoneDistance < 1225 then
+                        self:LogDebug(string.format('Zone detected was our starting base, go to loiter mode'))
+                        self.RaidObjective = nil
+                        self.BuilderData = {
+                            TargetZone = targetZone,
+                            Position = aiBrain.Zones.Land.zones[targetZone].pos,
+                            CutOff = 400
+                        }
+                        self:ChangeState(self.ZoneLoiter)
+                        return
                     end
-                    self.BuilderData = {
-                        TargetZone = targetZone,
-                        Position = aiBrain.Zones.Land.zones[targetZone].pos,
-                        CutOff = 400
-                    }
-                    self.dest = self.BuilderData.Position
-                    self.LastTargetZone = targetZone
-                    --self:LogDebug(string.format('DecideWhatToDo target zone navigate, zone selection '..targetZone))
-                    self:LogDebug(string.format('Distance to zone is '..VDist3(self.Pos, self.dest)))
-                    self:ChangeState(self.Navigating)
-                    return
                 end
+                self.BuilderData = {
+                    TargetZone = targetZone,
+                    Position = aiBrain.Zones.Land.zones[targetZone].pos,
+                    CutOff = 400
+                }
+                if raidPlatoon then
+                    self.RaidObjective = self.BuilderData
+                end
+                self.dest = self.BuilderData.Position
+                self.LastTargetZone = targetZone
+                --self:LogDebug(string.format('DecideWhatToDo target zone navigate, zone selection '..targetZone))
+                self:LogDebug(string.format('Distance to zone is '..VDist3(self.Pos, self.dest)))
+                self:ChangeState(self.Navigating)
+                return
             end
             if not targetZone and self.Home and self.LocationType then
                 local hx = self.Pos[1] - self.Home[1]
@@ -571,6 +598,16 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
             local counter = 0
             local target = RUtils.AIFindBrainTargetInRangeRNG(aiBrain, self.Pos, self, 'Attack', 120, {categories.MOBILE * categories.LAND}, false)
             if target and not target.Dead then
+                local raidPlatoon = self.Raid or self.ZoneType == 'raid'
+                if raidPlatoon then
+                    local mainZoneID = aiBrain.BuilderManagers['MAIN'] and aiBrain.BuilderManagers['MAIN'].ZoneID
+                    local raidDefendingBase = raidPlatoon and StateUtils.IsZoneInOrAdjacentToRNG(aiBrain, 'Land', self.ZoneID, mainZoneID, self.Pos)
+                    if not raidDefendingBase then
+                        self.retreat = true
+                        self:ChangeState(self.Retreating)
+                        return
+                    end
+                end
                 --LOG('Zone Control found target around loiter position')
                 self.targetcandidates = {}
                 StateUtils.SetTargetData(aiBrain, self, target)
@@ -1038,25 +1075,61 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
             local aiBrain = self:GetBrain()
             local location = false
             local avoidTargetPos
-            local targetRange
-            local controlRequired = not self.Raid
+            local controlRequired = true
             local target = StateUtils.GetClosestUnitRNG(aiBrain, self, self.Pos, (categories.MOBILE + categories.STRUCTURE) * (categories.DIRECTFIRE + categories.INDIRECTFIRE),false,  false, 128, 'Enemy')
+            local targetRange = target and not target.Dead and (StateUtils.GetUnitMaxWeaponRange(target) or 10) or nil
+            local targetPosition = target and not target.Dead and target:GetPosition() or nil
+            local raidPlatoon = self.Raid or self.ZoneType == 'raid'
+
+            if raidPlatoon then
+                local mainZoneID = aiBrain.BuilderManagers['MAIN'] and aiBrain.BuilderManagers['MAIN'].ZoneID
+                local raidDefendingBase = raidPlatoon and StateUtils.IsZoneInOrAdjacentToRNG(aiBrain, 'Land', self.ZoneID, mainZoneID, self.Pos)
+                --LOG('Raid platoon is retreating from a threat and not defending base')
+                if not raidDefendingBase then
+                    local raidObjective = self.RaidObjective or
+                        (self.BuilderData and self.BuilderData.TargetZone and self.BuilderData)
+                    local goalPosition = raidObjective and raidObjective.Position
+                    local evasionPosition = StateUtils.FindSafeProgressWaypointRNG(
+                        aiBrain, self, goalPosition, targetPosition, targetRange, self.EnemyRadius
+                    )
+                    if evasionPosition then
+                        --LOG('We have evade position, goal position is '..tostring(repr(goalPosition)))
+                        if not self.RaidObjective and raidObjective then
+                            self.RaidObjective = raidObjective
+                        end
+                        self.RaidEvasionActive = true
+                        local platUnits = self:GetPlatoonUnits()
+                        for _, v in platUnits do
+                            StateUtils.IssueNavigationMove(v, evasionPosition)
+                        end
+                        self:LogDebug(string.format('We are moving to our avoid position'))
+                        coroutine.yield(30)
+                        self.retreat = false
+                        self.BuilderData = {
+                            Position = goalPosition,
+                            CutOff = 400,
+                        }
+                        self.dest = goalPosition
+                        self:ChangeState(self.Navigating)
+                        return
+                    end
+                end
+            end
             local zoneRetreat
             if target and not target.Dead then
-                targetRange = StateUtils.GetUnitMaxWeaponRange(target) or 10
                 local minTargetRange
                 if targetRange then
                     minTargetRange = targetRange + 10
                 end
                 local avoidRange = math.max(minTargetRange or 60)
-                local targetPos = target:GetPosition()
+                local targetPos = targetPosition
                 avoidTargetPos = targetPos
                 --IssueClearCommands(GetPlatoonUnits(self))
                 local rx = self.Pos[1] - targetPos[1]
                 local rz = self.Pos[3] - targetPos[3]
                 local targetDistance = rx * rx + rz * rz
                 zoneRetreat = aiBrain.IntelManager:GetClosestRetreatZone(aiBrain, self, false, targetPos, targetRange, controlRequired, nil, 'Land')
-                local zonePos = zoneRetreat.pos
+                local zonePos = zoneRetreat and zoneRetreat.pos
                 local platUnits = self:GetPlatoonUnits()
                 if targetDistance < targetRange * targetRange then
                     self:LogDebug(string.format('We are within enemy weapon range'))
@@ -1123,7 +1196,7 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
             if not zoneRetreat then
                 zoneRetreat = aiBrain.IntelManager:GetClosestRetreatZone(aiBrain, self, false, avoidTargetPos, targetRange, controlRequired, nil, 'Land')
             end
-            local location = zoneRetreat.pos
+            local location = zoneRetreat and zoneRetreat.pos
             if (not location) then
                 self:LogDebug(string.format('We have no zone retreat position so will retreat to the closest base'))
                 local closestBase = StateUtils.GetClosestBaseRNG(aiBrain, self, self.Pos)
@@ -1294,14 +1367,33 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
             local pathmaxdist=0
             local lastfinalpoint=nil
             local lastfinaldist=0
+            local minPathDistance = 120
             self.navigating = true
             if not self.path and self.BuilderData.Position and self.BuilderData.CutOff then
                 self:LogDebug(string.format('No path yet, attempting to generate path to position'))
-                local path, reason, distance, threats = AIAttackUtils.PlatoonGenerateSafePathToRNG(aiBrain, self.MovementLayer, self.Pos, self.BuilderData.Position, 5000, 120)
+                local path, reason, distance, threats = AIAttackUtils.PlatoonGenerateSafePathToRNG(aiBrain, self.MovementLayer, self.Pos, self.BuilderData.Position, 5000, minPathDistance)
+                --LOG(string.format('[RaidDiag] path platoon=%s from=(%s,%s) to=(%s,%s) nodes=%s reason=%s distance=%s', tostring(self), tostring(self.Pos[1]), tostring(self.Pos[3]), tostring(self.BuilderData.Position[1]), tostring(self.BuilderData.Position[3]), tostring(path and table.getn(path)), tostring(reason), tostring(distance)))
                 if not path then
-                    self:LogDebug(string.format('We dont have a path after rechecking'))
+                    --self:LogDebug(string.format('We dont have a path after rechecking'))
                     if reason ~= "TooMuchThreat" then
-                        self:LogDebug(string.format('platoon is going to use transport'))
+                        --self:LogDebug(string.format('platoon is going to use transport'))
+                        if self.Home and self.LocationType then
+                            local hx = self.Pos[1] - self.Home[1]
+                            local hz = self.Pos[3] - self.Home[3]
+                            local homeDistance = hx * hx + hz * hz
+                            if homeDistance < 6400 and aiBrain.BuilderManagers[self.LocationType].FactoryManager.RallyPoint then
+                                --self:LogDebug(string.format('No transport used and close to base, move to rally point'))
+                                local rallyPoint = aiBrain.BuilderManagers[self.LocationType].FactoryManager.RallyPoint
+                                local rx = self.Pos[1] - rallyPoint[1]
+                                local rz = self.Pos[3] - rallyPoint[3]
+                                local rallyPointDist = rx * rx + rz * rz
+                                if rallyPointDist > 144 then
+                                    local units = self:GetPlatoonUnits()
+                                    IssueMove(units, rallyPoint )
+                                end
+                                coroutine.yield(20)
+                            end
+                        end
                         self:ChangeState(self.Transporting)
                         return
                     elseif (reason == "TooMuchThreat" and table.getn(threats) > 0) and NavUtils.CanPathTo(self.MovementLayer, self.Pos,self.BuilderData.Position) then
@@ -1329,8 +1421,8 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                         if homeDistance < 6400 and aiBrain.BuilderManagers[self.LocationType].FactoryManager.RallyPoint then
                             --self:LogDebug(string.format('No transport used and close to base, move to rally point'))
                             local rallyPoint = aiBrain.BuilderManagers[self.LocationType].FactoryManager.RallyPoint
-                            local rx = self.Pos[1] - self.Home[1]
-                            local rz = self.Pos[3] - self.Home[3]
+                            local rx = self.Pos[1] - rallyPoint[1]
+                            local rz = self.Pos[3] - rallyPoint[3]
                             local rallyPointDist = rx * rx + rz * rz
                             if rallyPointDist > 144 then
                                 local units = self:GetPlatoonUnits()
@@ -1352,11 +1444,15 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                     self.navigating=false
                     self.path=false
                     if self.retreat then
-                        local ignoreRaid = true
-                        if self.PlatoonStrengthNone or self.PlatoonStrengthNone then
-                            ignoreRaid = false
+                        if self.RaidEvasionActive then
+                            self.RaidEvasionActive = false
+                        else
+                            local ignoreRaid = true
+                            if self.PlatoonStrengthNone or self.PlatoonStrengthNone then
+                                ignoreRaid = false
+                            end
+                            StateUtils.MergeWithNearbyPlatoonsRNG(self, 'LandMergeStateMachine', 80, 35, false, ignoreRaid)
                         end
-                        StateUtils.MergeWithNearbyPlatoonsRNG(self, 'LandMergeStateMachine', 80, 35, false, ignoreRaid)
                         self.retreat = false
                     end
                     coroutine.yield(10)
@@ -1381,7 +1477,7 @@ AIPlatoonBehavior = Class(AIPlatoonRNG) {
                 end
                 if self.path[nodenum-1] and VDist3Sq(self.path[nodenum],self.path[nodenum-1])>lastfinaldist*3 then
                     if NavUtils.CanPathTo(self.MovementLayer, self.Pos,self.path[nodenum]) then
-                        self.path=AIAttackUtils.PlatoonGenerateSafePathToRNG(aiBrain, self.MovementLayer, self.Pos, self.path[nodenum], 5000, 120)
+                        self.path=AIAttackUtils.PlatoonGenerateSafePathToRNG(aiBrain, self.MovementLayer, self.Pos, self.path[nodenum], 5000, minPathDistance)
                         coroutine.yield(10)
                         continue
                     end

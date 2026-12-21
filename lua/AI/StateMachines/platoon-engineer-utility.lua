@@ -713,6 +713,7 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                         end
                         if eng:IsUnitState("Moving") then
                             if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, pos, 45, 'Enemy') > 0 then
+                                self:LogDebug(string.format('We have an enemy within 45 units'))
                                 local enemyUnits = aiBrain:GetUnitsAroundPoint(categories.LAND * categories.MOBILE, pos, 45, 'Enemy')
                                 local reclaimUnit
                                 for _, eunit in enemyUnits do
@@ -732,6 +733,7 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                                             end
                                         end
                                     elseif EntityCategoryContains(categories.LAND * categories.MOBILE - categories.SCOUT, eunit) then
+                                        self:LogDebug(string.format('enemy is bad, distance is '..tostring(VDist3Sq(enemyUnitPos, pos))))
                                         --RNGLOG('MexBuild found enemy unit, try avoid it')
                                         if VDist3Sq(enemyUnitPos, pos) < 81 then
                                             --RNGLOG('MexBuild found enemy engineer or scout, try reclaiming')
@@ -1233,7 +1235,7 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
             local eng = self.eng
             local builderData = self.BuilderData
             local transportWait = builderData.TransportWait or 2
-            local emergencyBuild = builderData.Construction.EmergencyBuild or false
+            local emergencyBuild = builderData.Construction and builderData.Construction.EmergencyBuild or false
             while not eng.Dead and not table.empty(eng.EngineerBuildQueue) do
                 local whatToBuild = eng.EngineerBuildQueue[1][1]
                 local buildLocation = {eng.EngineerBuildQueue[1][2][1], 0, eng.EngineerBuildQueue[1][2][2]}
@@ -1246,6 +1248,43 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                 end
                 local buildRelative = eng.EngineerBuildQueue[1][3]
                 local borderWarning = eng.EngineerBuildQueue[1][4]
+                local retreatContext = builderData.RetreatContext
+                builderData.RetreatContext = nil
+
+                if retreatContext then
+                    local unitCats = ALLBPS[whatToBuild] and ALLBPS[whatToBuild].CategoriesHash
+                    if unitCats and unitCats.STRUCTURE and unitCats.DEFENSE and (unitCats.DIRECTFIRE or unitCats.INDIRECTFIRE or unitCats.ANTIAIR) and not unitCats.WALL then
+                        local partialProgress = 0
+                        local existingUnits = aiBrain:GetUnitsAroundPoint(ParseEntityCategory(whatToBuild), buildLocation, 2, 'Ally')
+                        for _, u in existingUnits do
+                            if u and not u.Dead then
+                                local frac = u:GetFractionComplete()
+                                if frac > partialProgress then
+                                    partialProgress = frac
+                                end
+                            end
+                        end
+
+                        local buildDanger = RUtils.GrabPosDangerRNG(aiBrain, buildLocation, 40, 35, true, false, false, true)
+                        local allyDefense = (buildDanger.allySurface or 0) + (buildDanger.allyStructure or 0)
+                        local enemyThreat = (buildDanger.enemySurface or 0) + (buildDanger.enemyStructure or 0)
+                        local defended = (enemyThreat == 0) or (allyDefense >= enemyThreat * 1.1)
+                        local worthFinishing = (partialProgress >= 0.5) and (enemyThreat <= math.max(10, allyDefense * 1.5))
+
+                        if not defended and not worthFinishing then
+                            StateUtils.UpdateEngineerBuildQueueRNG(eng)
+                            self.DefenseRepositionCount = (self.DefenseRepositionCount or 0) + 1
+                            if self.DefenseRepositionCount <= 2 and builderData.Construction and builderData.Construction.NearDefensivePoints then
+                                self:LogDebug(string.format('Defense turret unsafe after retreat (progress=%.2f), re-evaluating spoke position', partialProgress))
+                                self:ChangeState(self.SetTaskData)
+                                return
+                            end
+                            self:LogDebug(string.format('Defense turret overrun after retreat (progress=%.2f), exiting', partialProgress))
+                            self:ExitStateMachine()
+                            return
+                        end
+                    end
+                end
                 local engPos = eng:GetPosition()
                 local movementRequired = true
                 eng.PerformingBuildTask = true
@@ -1320,9 +1359,9 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                     end
                     -- cancel all commands, also the buildcommand for blocking mex to check for reclaim or capture
                     
-                    if builderData.PlatoonData.Construction.HighValue then
+                    if self.PlatoonData and self.PlatoonData.Construction and self.PlatoonData.Construction.HighValue then
                         --LOG('HighValue Unit being built')
-                        local highValueCount = RUtils.CheckHighValueUnitsBuilding(aiBrain, builderData.PlatoonData.Construction.LocationType)
+                        local highValueCount = RUtils.CheckHighValueUnitsBuilding(aiBrain, self.PlatoonData.Construction.LocationType)
                         if highValueCount > 1 then
                             --LOG('highValueCount is 2 or more')
                             --LOG('We are going to abort '..repr(eng.EngineerBuildQueue[1]))
@@ -1724,124 +1763,18 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                 coroutine.yield(1)
                 --LOG(string.format("RNGLOG: Engineer %s in Constructing state. EconStall: %s. DistanceToTarget: %s", self:GetPlatoonUnits()[1]:GetEntityId(), aiBrain:GetEconomyStoredRatio('MASS'), VDist3(self:GetPlatoonUnits()[1]:GetPosition(), self.Pos or self:GetPlatoonUnits()[1]:GetPosition())))
                 local platPos = eng:GetPosition()
-                if eng:IsUnitState("Moving") or eng:IsUnitState("Capturing") then
-                    if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 30, 'Enemy') > 0 then
-                        --self:LogDebug(string.format('Constructing enemy unit found '))
-                        local enemyUnits = aiBrain:GetUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 30, 'Enemy')
-                        if enemyUnits then
-                            local enemyUnitPos
-                            for _, unit in enemyUnits do
-                                --self:LogDebug(string.format('Found '..tostring(unit.UnitId)))
-                                enemyUnitPos = unit:GetPosition()
-                                if EntityCategoryContains(categories.SCOUT + categories.ENGINEER * (categories.TECH1 + categories.TECH2) - categories.COMMAND, unit) then
-                                    --self:LogDebug(string.format('Constructing found scout or engineer, distance is '..tostring(VDist3Sq(platPos, enemyUnitPos))))
-                                    if unit and not unit.Dead and unit:GetFractionComplete() == 1 and not unit:IsUnitState('Attached') then
-                                        local oldUnitBeingBuilt = eng.UnitBeingBuilt
-                                        if VDist3Sq(platPos, enemyUnitPos) < 156 then
-                                            eng.CustomState = true
-                                            IssueClearCommands({eng})
-                                            IssueReclaim({eng}, unit)
-                                            coroutine.yield(40)
-                                            local idleTimeout = 0
-                                            while not unit.Dead and VDist3Sq(platPos, enemyUnitPos) < 156 do
-                                                if not unit.Dead and not eng:IsUnitState('Reclaiming') then
-                                                    IssueReclaim({eng}, unit)
-                                                end
-                                                coroutine.yield(20)
-                                                idleTimeout = idleTimeout + 1
-                                                if idleTimeout > 15 then
-                                                    break
-                                                end
-                                            end
-                                            eng.CustomState = nil
-                                            if oldUnitBeingBuilt and oldUnitBeingBuilt:GetFractionComplete() < 1.0 then
-                                                eng.UnitBeingBuilt = oldUnitBeingBuilt
-                                                IssueGuard({eng}, oldUnitBeingBuilt)
-                                                coroutine.yield(10)
-                                                self:ChangeState(self.Constructing)
-                                                return
-                                            end
-                                            self:ChangeState(self.PerformBuildTask)
-                                            return
-                                        end
-                                    end
-                                elseif EntityCategoryContains(categories.LAND * categories.MOBILE - categories.SCOUT, unit) then
-                                    if VDist3Sq(platPos, enemyUnitPos) < 156 and unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                        IssueClearCommands({eng})
-                                        IssueReclaim({eng}, unit)
-                                        coroutine.yield(60)
-                                        self:ChangeState(self.PerformBuildTask)
-                                        return
-                                    else
-                                        IssueClearCommands({eng})
-                                        IssueMove({eng}, RUtils.AvoidLocation(enemyUnitPos, platPos, 50))
-                                        coroutine.yield(60)
-                                        self:ChangeState(self.PerformBuildTask)
-                                        return
-                                    end
-                                end
-                            end
+                local isBuilding = (eng:IsUnitState('Building') and eng.UnitBeingBuilt and eng.UnitBeingBuilt:GetFractionComplete() < 0.8) and true or false
+                if isBuilding or eng:IsUnitState("Moving") or eng:IsUnitState("Capturing") then
+                    local nextState, retreatContext = StateUtils.HandleConstructingThreatRNG(aiBrain, eng, platPos, isBuilding)
+                    if retreatContext then
+                        if not self.BuilderData then
+                            self.BuilderData = {}
                         end
+                        self.BuilderData.RetreatContext = retreatContext
                     end
-                end
-                if eng:IsUnitState('Building') and eng.UnitBeingBuilt and eng.UnitBeingBuilt:GetFractionComplete() < 0.8 then
-                    if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 10, 'Enemy') > 0 then
-                        eng.TestEnemyUnit = true
-                        local enemyUnits = aiBrain:GetUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 10, 'Enemy')
-                        if enemyUnits then
-                            local enemyUnitPos
-                            for _, unit in enemyUnits do
-                                --self:LogDebug(string.format('Found '..tostring(unit.UnitId)))
-                                enemyUnitPos = unit:GetPosition()
-                                if EntityCategoryContains(categories.SCOUT + categories.ENGINEER * (categories.TECH1 + categories.TECH2) - categories.COMMAND, unit) then
-                                    --self:LogDebug(string.format('Constructing found scout or engineer, distance is '..tostring(VDist3Sq(platPos, enemyUnitPos))))
-                                    if unit and not unit.Dead and unit:GetFractionComplete() == 1 and not unit:IsUnitState('Attached') then
-                                        local oldUnitBeingBuilt = eng.UnitBeingBuilt
-                                        if VDist3Sq(platPos, enemyUnitPos) < 156 then
-                                            eng.CustomState = true
-                                            IssueClearCommands({eng})
-                                            IssueReclaim({eng}, unit)
-                                            coroutine.yield(40)
-                                            local idleTimeout = 0
-                                            while not unit.Dead and VDist3Sq(platPos, enemyUnitPos) < 156 do
-                                                if not unit.Dead and not eng:IsUnitState('Reclaiming') then
-                                                    IssueReclaim({eng}, unit)
-                                                end
-                                                coroutine.yield(20)
-                                                idleTimeout = idleTimeout + 1
-                                                if idleTimeout > 15 then
-                                                    break
-                                                end
-                                            end
-                                            eng.CustomState = nil
-                                            if oldUnitBeingBuilt and oldUnitBeingBuilt:GetFractionComplete() < 1.0 then
-                                                eng.UnitBeingBuilt = oldUnitBeingBuilt
-                                                IssueGuard({eng}, oldUnitBeingBuilt)
-                                                coroutine.yield(10)
-                                                self:ChangeState(self.Constructing)
-                                                return
-                                            end
-                                            self:ChangeState(self.PerformBuildTask)
-                                            return
-                                        end
-                                    end
-                                elseif EntityCategoryContains(categories.LAND * categories.MOBILE - categories.SCOUT, unit) then
-                                    if VDist3Sq(platPos, enemyUnitPos) < 156 and unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                        IssueClearCommands({eng})
-                                        IssueReclaim({eng}, unit)
-                                        coroutine.yield(60)
-                                        self:ChangeState(self.PerformBuildTask)
-                                        return
-                                    else
-                                        IssueClearCommands({eng})
-                                        IssueMove({eng}, RUtils.AvoidLocation(enemyUnitPos, platPos, 50))
-                                        coroutine.yield(60)
-                                        self:ChangeState(self.PerformBuildTask)
-                                        return
-                                    end
-                                end
-                            end
-                        end
+                    if nextState then
+                        self:ChangeState(self[nextState] or self.DecideWhatToDo)
+                        return
                     end
                 end
                 coroutine.yield(20)

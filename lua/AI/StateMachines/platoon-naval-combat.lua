@@ -733,119 +733,151 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
             local maxEnemyDirectIndirectRange
             local maxEnemyDirectIndirectRangeDistance
             local approxThreat
+            local lofCheckCount = 0
+            local terrainBlockDetected = false
+            local lofCache = {}
     
-            for _, v in units do
-                if v and not v.Dead then
-                    local unitPos = v:GetPosition()
-                    local unitRange = v['rngdata'].MaxWeaponRange
-                    local unitRole = v['rngdata'].Role
-                    local closestTarget
-                    local closestRoleTarget
-                    local closestTargetRange
-    
+            for _, unit in units do
+                if unit and not unit.Dead then
+                    local unitPos = unit:GetPosition()
+                    local unitRange = unit['rngdata'].MaxWeaponRange or 0
+                    local unitRangeSq = unitRange * unitRange
+                    local unitRole = unit['rngdata'].Role
+                    local target
+                    local closestTargetDistSq
+                    local closestTargetScore
+                    local closestRoleTargetScore
+                    local maxEnemyDirectIndirectRangeSq
+                    local maxEnemyDirectIndirectDistSq
+
                     if aiBrain.BrainIntel.SuicideModeActive and aiBrain.BrainIntel.SuicideModeTarget and not aiBrain.BrainIntel.SuicideModeTarget.Dead then
                         target = aiBrain.BrainIntel.SuicideModeTarget
+                        local targetPos = target:GetPosition()
+                        local dx = unitPos[1] - targetPos[1]
+                        local dz = unitPos[3] - targetPos[3]
+                        closestTargetDistSq = dx * dx + dz * dz
                     else
-                        for l, m in self.targetcandidates do
-                            if m and not m.Dead then
-                                local enemyPos = m:GetPosition()
-                                local rx = unitPos[1] - enemyPos[1]
-                                local rz = unitPos[3] - enemyPos[3]
-                                local tmpDistance = rx * rx + rz * rz
-                                local candidateWeaponRange = m['rngdata'].MaxWeaponRange or 0
-                                candidateWeaponRange = candidateWeaponRange * candidateWeaponRange
-    
-                                if not closestTargetRange then
-                                    closestTargetRange = candidateWeaponRange
-                                end
-    
-                                if tmpDistance < candidateWeaponRange then
-                                    if not maxEnemyDirectIndirectRange or candidateWeaponRange > maxEnemyDirectIndirectRange then
-                                        maxEnemyDirectIndirectRange = candidateWeaponRange
-                                        maxEnemyDirectIndirectRangeDistance = tmpDistance
-                                    elseif candidateWeaponRange == maxEnemyDirectIndirectRange and tmpDistance < maxEnemyDirectIndirectRangeDistance then
-                                        maxEnemyDirectIndirectRangeDistance = tmpDistance
+                        for _, candidate in self.targetcandidates do
+                            if candidate and not candidate.Dead then
+                                local enemyPos = candidate:GetPosition()
+                                local dx = unitPos[1] - enemyPos[1]
+                                local dz = unitPos[3] - enemyPos[3]
+                                local rawDistSq = dx * dx + dz * dz
+                                local candidateRange = candidate['rngdata'].MaxWeaponRange or 0
+                                local candidateRangeSq = candidateRange * candidateRange
+                                local immediateThreat = candidateRangeSq > 0 and rawDistSq < candidateRangeSq
+
+                                if immediateThreat then
+                                    if not maxEnemyDirectIndirectRangeSq or candidateRangeSq > maxEnemyDirectIndirectRangeSq then
+                                        maxEnemyDirectIndirectRangeSq = candidateRangeSq
+                                        maxEnemyDirectIndirectDistSq = rawDistSq
+                                    elseif candidateRangeSq == maxEnemyDirectIndirectRangeSq and (not maxEnemyDirectIndirectDistSq or rawDistSq < maxEnemyDirectIndirectDistSq) then
+                                        maxEnemyDirectIndirectDistSq = rawDistSq
                                     end
                                 end
-    
-                                local immediateThreat = tmpDistance < candidateWeaponRange
-    
+
+                                local score = rawDistSq
                                 if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' then
-                                    tmpDistance = tmpDistance * m['rngdata'].machineworth
+                                    local machineWorth = candidate['rngdata'].machineworth or 1
+                                    local denomSq = unitRangeSq > 0 and unitRangeSq or 1
+                                    score = (rawDistSq / denomSq) * machineWorth
                                 end
-    
-                                -- MissileShip prioritisation mirrors your original
+
                                 if unitRole == 'MissileShip' then
-                                    if m['rngdata'].TargetType then
-                                        local targetType = m['rngdata'].TargetType
-                                        if targetType == 'Shield' or targetType == 'Defense' then
-                                            if not closestRoleTarget or (tmpDistance < closestRoleTarget and tmpDistance > maxEnemyDirectIndirectRangeDistance) then
-                                                target = m
-                                                closestRoleTarget = tmpDistance
-                                            end
-                                        elseif targetType == 'EconomyStructure' then
-                                            if not closestRoleTarget or (tmpDistance < closestRoleTarget and tmpDistance > maxEnemyDirectIndirectRangeDistance) then
-                                                target = m
-                                                closestRoleTarget = tmpDistance
-                                            end
-                                        else
-                                            if not closestRoleTarget or (tmpDistance < closestRoleTarget and tmpDistance > maxEnemyDirectIndirectRangeDistance) then
-                                                target = m
-                                                closestRoleTarget = tmpDistance
-                                            end
+                                    local beyondDirectFire = (not maxEnemyDirectIndirectDistSq) or (rawDistSq > maxEnemyDirectIndirectDistSq)
+                                    if candidate['rngdata'].TargetType and beyondDirectFire then
+                                        if not closestRoleTargetScore or score < closestRoleTargetScore then
+                                            target = candidate
+                                            closestTargetDistSq = rawDistSq
+                                            closestRoleTargetScore = score
                                         end
-                                    elseif (not closestRoleTarget and (not closestTarget or tmpDistance < closestTarget)) or tmpDistance < candidateWeaponRange then
-                                        target = m
-                                        closestTarget = tmpDistance
+                                    elseif (not closestRoleTargetScore and (not closestTargetScore or score < closestTargetScore)) or immediateThreat then
+                                        target = candidate
+                                        closestTargetDistSq = rawDistSq
+                                        closestTargetScore = score
                                     end
-                                end
-    
-                                if immediateThreat and (not closestTarget or tmpDistance < closestTarget) then
-                                    target = m
-                                    closestTarget = tmpDistance
-                                end
-    
-                                if not closestTarget or tmpDistance < closestTarget then
-                                    target = m
-                                    closestTarget = tmpDistance
+                                elseif not closestTargetScore or score < closestTargetScore then
+                                    target = candidate
+                                    closestTargetDistSq = rawDistSq
+                                    closestTargetScore = score
                                 end
                             end
                         end
                     end
     
-                    if target then
-                        if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' and closestTarget and (closestTarget > (unitRange*unitRange+400)) then
+                    if target and closestTargetDistSq then
+                        local closestTargetDist = math.sqrt(closestTargetDistSq)
+                        -- This trys to detect if units in the platoon are getting blocked by terrain without consuming alot of compute. 
+                        if lofCheckCount < 1 and unitRange > 10 and closestTargetDistSq < unitRangeSq then
+                            --LOG('Checking if terrain is blocking shots')
+                            local altMoveMade = false
+                            local muzzlePos = StateUtils.GetDFWeaponPos(unit)
+                            local weaponArc = unit['rngdata'].WeaponArc or 'low'
+                            local targetPos = target:GetPosition()
+                            local targetHeightPos = {targetPos[1], targetPos[2] + 1,  targetPos[3]}
+                            
+                            if aiBrain:CheckBlockingTerrain(muzzlePos, targetHeightPos, weaponArc) then
+                                
+                                local potentialPos, count = NavUtils.GetPositionsInRadius('Water', targetPos, unitRange - 5)
+                                if potentialPos and count > 0 then
+                                    --LOG('looking at alternative positions for naval unit to fire from, count is '..tostring(count))
+                                    -- make the start offset random so that all the units dont pick the same pos
+                                    local startOffset = math.random(1, count)
+                                    for i = 1, count do
+                                        -- Calculate the index using your modulo helper
+                                        local index = RUtils.modulo(startOffset + i, count) + 1
+                                        local testPos = potentialPos[index]
+                                        local testMuzzle = {testPos[1], muzzlePos[2], testPos[3]}
+                                        
+                                        if not aiBrain:CheckBlockingTerrain(testMuzzle, targetHeightPos, weaponArc) then
+                                            --LOG('we have a position to fire from '..tostring(repr(testPos)))
+                                            IssueClearCommands({unit})
+                                            IssueMove({unit}, testPos)
+                                            altMoveMade = true
+                                            break
+                                        end
+                                    end
+                                end
+                            end
+                            if altMoveMade then
+                                --LOG('altMoveMade, increment lofCheckCount by 1')
+                                lofCheckCount = lofCheckCount + 1
+                                continue
+                            end
+                        end
+                        lofCheckCount = lofCheckCount + 1
+                        if unitRole ~= 'MissileShip' and unitRole ~= 'Cruiser' and closestTargetDistSq > (unitRangeSq + 400) then
                             if not approxThreat then
                                 approxThreat = RUtils.GrabPosDangerRNG(aiBrain, unitPos, self.EnemyRadius * 0.7, self.EnemyRadius, true, true, false)
                             end
     
                             if aiBrain.BrainIntel.SuicideModeActive or (approxThreat.allyTotal and approxThreat.enemyTotal and approxThreat.allyTotal > approxThreat.enemyTotal) then
-                                IssueClearCommands({v})
-                                IssueMove({v}, target:GetPosition())
+                                IssueClearCommands({unit})
+                                IssueMove({unit}, target:GetPosition())
                                 continue
                             end
                         end
     
                         if unitRole == 'Cruiser' then
+                            --LOG('NavalZoneControl cruiser the unit role, weapon arc is '..tostring(unit['rngdata'].WeaponArc))
                             local platoonMaxRange = self['rngdata'].MaxPlatoonWeaponRange or 0
                             local unitMaxRange = unitRange or 0
                             local platoonAA = (self.CurrentPlatoonThreatAntiAir or 0)
                             local platoonAS = (self.CurrentPlatoonThreatDirectFireAntiSurface or 0)
     
                             if platoonMaxRange > unitMaxRange + 1 and platoonAA and platoonAS and platoonAA > platoonAS * 1.25 then
-                                --LOG('NavalCombat cruiser is performing kite move, is terrain blocking '..tostring(aiBrain:CheckBlockingTerrain(v:GetPosition(), target:GetPosition(), v['rngdata'].WeaponArc)))
-                                StateUtils.VariableKite(self, v, target, nil, true)
+                                --LOG('NavalZoneControl cruiser is performing kite move, is terrain blocking '..tostring(aiBrain:CheckBlockingTerrain(unit:GetPosition(), target:GetPosition(), unit['rngdata'].WeaponArc)))
+                                StateUtils.VariableKite(self, unit, target, nil, true)
                                 continue
                             end
     
                             if approxThreat and approxThreat.allyTotal and approxThreat.enemyTotal and approxThreat.allyTotal > approxThreat.enemyTotal then
-                                local intelRange = (bp.Intel and (bp.Intel.RadarRadius or bp.Intel.SonarRadius)) or (unitMaxRange * 1.2)
+                                local intelRange = (unit['rngdata'].IntelRadius or unit['rngdata'].SonarRadius) or (unitMaxRange * 1.2)
                                 local desired = math.min((self['rngdata'].MaxPlatoonWeaponRange or platoonMaxRange) - 2, intelRange + 5)
                                 -- build a safe lerp dest similar to land loop behavior
-                                --LOG('NavalCombat cruiser lerping, is terrain blocking '..tostring(aiBrain:CheckBlockingTerrain(v:GetPosition(), target:GetPosition(), v['rngdata'].WeaponArc)))
-                                local lerpFrom = closestTarget or (desired * desired)
-                                local dest = RUtils.lerpy(unitPos, target:GetPosition(), {lerpFrom, math.max((desired * desired) - 4, unitMaxRange)})
-                                StateUtils.IssueNavigationMove(v, dest)
+                                --LOG('NavalZoneControl cruiser lerping, is terrain blocking '..tostring(aiBrain:CheckBlockingTerrain(unit:GetPosition(), target:GetPosition(), unit['rngdata'].WeaponArc)))
+                                local dest = RUtils.lerpy(unitPos, target:GetPosition(), {closestTargetDist, math.max(desired, unitMaxRange)})
+                                StateUtils.IssueNavigationMove(unit, dest)
                                 continue
                             end
                         end
@@ -857,12 +889,12 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
     
                         if unitRole == 'MissileShip' then
                             if targetCats.DIRECTFIRE and targetCats.STRUCTURE and targetCats.DEFENSE then
-                                if unitRange > targetRange and closestTarget and closestTarget > unitRange * unitRange + 25 then
+                                if unitRange > targetRange and closestTargetDistSq and closestTargetDistSq > unitRange * unitRange + 25 then
                                     skipKite = true
-                                    if not v:IsUnitState("Attacking") then
-                                        --LOG('NavalCombat missileship is attack, is terrain blocking '..tostring(aiBrain:CheckBlockingTerrain(v:GetPosition(), target:GetPosition(), v['rngdata'].WeaponArc)))
-                                        IssueClearCommands({v})
-                                        IssueAttack({v}, target)
+                                    if not unit:IsUnitState("Attacking") then
+                                        IssueClearCommands({unit})
+                                        --LOG('NavalZoneControl missileship is attack, is terrain blocking '..tostring(aiBrain:CheckBlockingTerrain(unit:GetPosition(), target:GetPosition(), unit['rngdata'].WeaponArc)))
+                                        IssueAttack({unit}, target)
                                     end
                                 end
                             end
@@ -870,25 +902,27 @@ AIPlatoonNavalCombatBehavior = Class(AIPlatoonRNG) {
     
                         if not skipKite then
                             if approxThreat and approxThreat.allyTotal and approxThreat.enemyTotal and approxThreat.allyTotal > approxThreat.enemyTotal * 1.5 and (not targetCats.INDIRECTFIRE) and targetCats.MOBILE and (unitRange <= targetRange) then
-                                IssueClearCommands({v})
-                                IssueAggressiveMove({v}, targetPos)
+                                --LOG('NavalZoneControl is aggressive move, unit id is '..tostring(unit.UnitId))
+                                IssueClearCommands({unit})
+                                IssueAggressiveMove({unit}, targetPos)
                                 continue
                             else
-                                StateUtils.VariableKite(self, v, target, nil, true)
+                                --LOG('NavalZoneControl is performing kite, unit id is '..tostring(unit.UnitId))
+                                StateUtils.VariableKite(self, unit, target, nil, true)
                                 continue
                             end
                         else
-                            if unitRole == 'Shield' and closestTarget then
-                                local shieldPos = StateUtils.GetBestPlatoonShieldPos(units, v, unitPos, target) or RUtils.lerpy(unitPos, targetPos, {closestTarget, closestTarget - (self['rngdata'].MaxDirectFireRange or self['rngdata'].MaxPlatoonWeaponRange) + 4})
-                                StateUtils.IssueNavigationMove(v, shieldPos)
+                            if unitRole == 'Shield' and closestTargetDist then
+                                local shieldPos = StateUtils.GetBestPlatoonShieldPos(units, unit, unitPos, target) or RUtils.lerpy(unitPos, targetPos, {closestTargetDist, closestTargetDist - (self['rngdata'].MaxDirectFireRange or self['rngdata'].MaxPlatoonWeaponRange) + 4})
+                                StateUtils.IssueNavigationMove(unit, shieldPos)
                                 continue
-                            elseif unitRole == 'Stealth' and closestTarget then
-                                local movePos = RUtils.lerpy(unitPos, targetPos, {closestTarget, closestTarget - self['rngdata'].MaxPlatoonWeaponRange})
-                                StateUtils.IssueNavigationMove(v, movePos)
+                            elseif unitRole == 'Stealth' and closestTargetDist then
+                                local movePos = RUtils.lerpy(unitPos, targetPos, {closestTargetDist, closestTargetDist - self['rngdata'].MaxPlatoonWeaponRange})
+                                StateUtils.IssueNavigationMove(unit, movePos)
                                 continue
-                            elseif unitRole == 'Scout' and closestTarget then
-                                local movePos = RUtils.lerpy(unitPos, targetPos, {closestTarget, closestTarget - (self['rngdata'].IntelRange or self['rngdata'].MaxPlatoonWeaponRange) })
-                                StateUtils.IssueNavigationMove(v, movePos)
+                            elseif unitRole == 'Scout' and closestTargetDist then
+                                local movePos = RUtils.lerpy(unitPos, targetPos, {closestTargetDist, closestTargetDist - (self['rngdata'].IntelRange or self['rngdata'].MaxPlatoonWeaponRange) })
+                                StateUtils.IssueNavigationMove(unit, movePos)
                                 continue
                             end
                         end

@@ -980,7 +980,7 @@ function CDRCallPlatoon(cdr, surfaceThreatRequired, antiAirThreatRequired)
         return
     end
     --LOG('ACU call platoon , threat required '..surfaceThreatRequired)
-    surfaceThreatRequired = surfaceThreatRequired + 10
+    surfaceThreatRequired = surfaceThreatRequired + 5
     local supportPlatoonAvailable = aiBrain:GetPlatoonUniquelyNamed('ACUSupportPlatoon')
     --local platoonPos = GetPlatoonPosition(supportPlatoonAvailable)
     --LOG('Support Platoon exist, where is it?'..repr(platoonPos))
@@ -2050,6 +2050,206 @@ function CalculatePathSafeEscapeRNG(origin, destination, threatCentroid, pathCac
     end
     
     return bestPoint
+end
+
+function ShouldExpandDecision(brain, platoon, cdr, targetZoneId)
+    local zoneId = targetZoneId or platoon.ZoneID
+    if not zoneId or not brain.Zones or not brain.Zones.Land or not brain.Zones.Land.zones then
+        return false
+    end
+
+    local zone = brain.Zones.Land.zones[zoneId]
+    if not zone then
+        return false
+    end
+
+    -- 1. Hard combat, survival, and mode gates
+    if cdr.SuicideMode or cdr.SnipeMode or cdr.EnemyCDRPresent or cdr.Caution then
+        return false
+    end
+    if cdr.GunUpgradeRequired or cdr.GunAeonUpgradeRequired or cdr.HighThreatUpgradeRequired then
+        return false
+    end
+    if cdr.HealthPercent and cdr.HealthPercent < 0.65 then
+        return false
+    end
+    if cdr.Confidence and cdr.Confidence < 3.5 then
+        return false
+    end
+    if brain.BrainIntel and brain.BrainIntel.LandPhase and brain.BrainIntel.LandPhase > 2.0 then
+        return false
+    end
+
+    -- 2. Zone expansion value & existing allocation / duplicate base checks
+    local extractorCount = zone.resourcevalue or 0
+    local teamValue = zone.teamvalue or 0
+    if extractorCount < 2 or teamValue < 0.8 then
+        return false
+    end
+
+    if zone.engineerplatoonallocated and zone.engineerplatoonallocated ~= platoon then
+        if not IsDestroyed(zone.engineerplatoonallocated) then
+            return false
+        end
+        zone.engineerplatoonallocated = nil
+    end
+
+    if brain.BuilderManagers then
+        for _, manager in brain.BuilderManagers do
+            if manager then
+                if manager.ZoneID == zoneId and manager.FactoryManager and manager.FactoryManager.LocationActive then
+                    return false
+                end
+                local mgrPos = manager.Position or manager.Location
+                if mgrPos and zone.pos then
+                    local dx = mgrPos[1] - zone.pos[1]
+                    local dz = mgrPos[3] - zone.pos[3]
+                    if (dx * dx + dz * dz) <= 6400 then
+                        return false
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3. Current zone threat check
+    local currentZoneThreat = (zone.enemylandthreat or 0)
+        + (zone.enemyantisurfacethreat or 0)
+        + (zone.enemydefensestructurethreat or 0)
+    if currentZoneThreat > 10 or (cdr.CurrentEnemyInnerCircle and cdr.CurrentEnemyInnerCircle > 10) then
+        return false
+    end
+
+    local structThreat = zone.enemystructurethreat or 0
+    if structThreat > 5 and zone.pos then
+        local liveEnemyStructs = GetNumUnitsAroundPoint(
+            brain,
+            categories.STRUCTURE - categories.MASSEXTRACTION - categories.WALL,
+            zone.pos,
+            60,
+            'Enemy'
+        ) or 0
+        if liveEnemyStructs > 0 then
+            return false
+        end
+    end
+
+    -- 4. Adjacent zone threat check via zone.edges (grid-step cost scaled by map gap)
+    local adjacentThreat = 0
+    if zone.edges then
+        local mapGap = (brain.Zones.Land.gap and brain.Zones.Land.gap > 0) and brain.Zones.Land.gap
+            or (MAP and MAP.gap and MAP.gap > 0 and MAP.gap) or 8
+        for _, edge in zone.edges do
+            local neighbor = type(edge.zone) == 'table' and edge.zone
+                or (edge.zone and brain.Zones.Land.zones[edge.zone])
+            if neighbor then
+                local edgeThreat = (neighbor.enemylandthreat or 0)
+                    + (neighbor.enemyantisurfacethreat or 0)
+                    + (neighbor.enemydefensestructurethreat or 0)
+                if edgeThreat > 0 then
+                    local edgeDist = edge.distance or 0
+                    if edgeDist > 0 then
+                        local approxWorldDist = edgeDist * mapGap
+                        adjacentThreat = adjacentThreat + (edgeThreat * (100 / math.max(approxWorldDist, 100)))
+                    else
+                        adjacentThreat = adjacentThreat + edgeThreat
+                    end
+                end
+            end
+        end
+    end
+
+    -- 5. Requirement to fight vs. local friendly support
+    local friendlyThreat = (cdr.CurrentFriendlyThreat or 0) + (cdr.CurrentFriendlyInnerCircle or 0)
+    local enemyPressure = currentZoneThreat + adjacentThreat + (cdr.CurrentEnemyThreat or 0)
+    if enemyPressure > 25 and enemyPressure > (friendlyThreat * 1.2) then
+        return false
+    end
+
+    -- 6. Final gate: single combined spatial query for allied base/eco structures at zone
+    if zone.pos then
+        local selfArmyIndex = brain:GetArmyIndex()
+        local nearbyUnits = GetUnitsAroundPoint(
+            brain,
+            (categories.STRUCTURE + categories.MASSEXTRACTION) - categories.WALL,
+            zone.pos,
+            60,
+            'Ally'
+        )
+        local allyFactories = 0
+        local allyBases = 0
+        local allyMassExtractors = 0
+
+        if nearbyUnits then
+            for _, unit in nearbyUnits do
+                if unit and not IsDestroyed(unit) then
+                    local unitArmy = unit:GetArmy()
+                    if unitArmy and unitArmy ~= selfArmyIndex and IsAlly(selfArmyIndex, unitArmy) then
+                        if EntityCategoryContains(categories.STRUCTURE * categories.FACTORY, unit) then
+                            allyFactories = allyFactories + 1
+                        elseif EntityCategoryContains(categories.MASSEXTRACTION, unit) then
+                            allyMassExtractors = allyMassExtractors + 1
+                        end
+                    end
+                end
+            end
+        end
+
+        if allyFactories > 0 or allyMassExtractors >= (extractorCount / 2) then
+            return false
+        end
+    end
+
+    return true
+end
+
+function GetZoneAndAdjacentFriendlyAntiSurfaceThreat(brain, pos, cdr, maxWorldDist)
+    if not pos or not brain.Zones then
+        return cdr and cdr.CurrentFriendlyThreat or 0
+    end
+
+    local isWater = RUtils.PositionOnWater(pos[1], pos[3])
+    local zoneGroup = isWater and brain.Zones.Naval or brain.Zones.Land
+    if not zoneGroup or not zoneGroup.index or not zoneGroup.zones then
+        return cdr and cdr.CurrentFriendlyThreat or 0
+    end
+
+    local zoneId = MAP:GetZoneID(pos, zoneGroup.index)
+    local zone = zoneId and zoneGroup.zones[zoneId]
+    if not zone then
+        return cdr and cdr.CurrentFriendlyThreat or 0
+    end
+
+    local totalFriendlyThreat = zone.friendlyantisurfacethreat or 0
+    local edgeLimitWorld = maxWorldDist or 160
+    local mapGap = (zoneGroup.gap and zoneGroup.gap > 0) and zoneGroup.gap or (MAP and MAP.gap and MAP.gap > 0 and MAP.gap) or 8
+    local maxEdgeCost = edgeLimitWorld / mapGap
+
+    local includedEdges = 0
+    local skippedEdges = 0
+
+    if zone.edges then
+        for _, edge in zone.edges do
+            local neighbor = type(edge.zone) == 'table' and edge.zone
+                or (edge.zone and zoneGroup.zones[edge.zone])
+            local neighborId = neighbor and neighbor.id or edge.zone
+            if neighbor then
+                local edgeDist = edge.distance
+                local withinRange = true
+                if edgeDist and edgeDist > 0 then
+                    withinRange = edgeDist <= maxEdgeCost
+                end
+                if withinRange then
+                    includedEdges = includedEdges + 1
+                    totalFriendlyThreat = totalFriendlyThreat + (neighbor.friendlyantisurfacethreat or 0)
+                else
+                    skippedEdges = skippedEdges + 1
+                end
+            end
+        end
+    end
+
+    return totalFriendlyThreat
 end
 
 

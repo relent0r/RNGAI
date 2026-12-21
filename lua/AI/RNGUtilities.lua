@@ -946,42 +946,65 @@ function IsZoneInAlert(aiBrain, zoneId)
 end
 
 -- Helper for avoiding point defenses when looking for targets
-function IsPathClippingPd(startPos, endPos, defenseTargets, defenseCount, targetUnit)
-    if defenseCount == 0 then return false end
-    
+function IsPathClippingDangerousTargets(startPos, endPos, defenseTargets, defenseCount, targetUnit, enemyAcuTargets, acuBufferSq)
     local startX, startZ = startPos[1], startPos[3]
     local dx = endPos[1] - startX
     local dz = endPos[3] - startZ
     local lenSq = dx * dx + dz * dz
     if lenSq == 0 then return false end
-    
-    local invLenSq = 1.0 / lenSq
-    
-    -- Fast indexed loop using explicit integer bound (Zero C-API overhead)
-    for i = 1, defenseCount do
-        local pd = defenseTargets[i]
 
-        local pdRadiusSq = pd.radiusSq
-        local pdPos = pd.position
-        
-        if pdRadiusSq and pd.unit ~= targetUnit then
-            local ux = pdPos[1] - startX
-            local uz = pdPos[3] - startZ
-            local t = (ux * dx + uz * dz) * invLenSq
-            
-            if t < 0 then t = 0 elseif t > 1 then t = 1 end
-            
-            local projX = startX + t * dx
-            local projZ = startZ + t * dz
-            
-            local distX = pdPos[1] - projX
-            local distZ = pdPos[3] - projZ
-            
-            if (distX * distX + distZ * distZ) <= pdRadiusSq then
-                return true
+    local invLenSq = 1.0 / lenSq
+
+    if defenseCount and defenseCount > 0 and defenseTargets then
+        for i = 1, defenseCount do
+            local pd = defenseTargets[i]
+            local pdRadiusSq = pd and pd.radiusSq
+            local pdPos = pd and pd.position
+
+            if pdRadiusSq and pdPos and pd.unit ~= targetUnit then
+                local ux = pdPos[1] - startX
+                local uz = pdPos[3] - startZ
+                local t = (ux * dx + uz * dz) * invLenSq
+                if t < 0 then t = 0 elseif t > 1 then t = 1 end
+
+                local distX = pdPos[1] - (startX + t * dx)
+                local distZ = pdPos[3] - (startZ + t * dz)
+                if (distX * distX + distZ * distZ) <= pdRadiusSq then
+                    return true
+                end
             end
         end
     end
+
+    if enemyAcuTargets then
+        local targetBp = targetUnit and targetUnit.Blueprint
+        local isAcu = targetBp and targetBp.CategoriesHash and targetBp.CategoriesHash.COMMAND
+        if not isAcu then
+            local acuLimitSq = acuBufferSq or 3025
+            for _, acuv in enemyAcuTargets do
+                local acuUnit = acuv and acuv.unit
+                local acuPos = acuv and acuv.position
+                if acuUnit and acuPos and not acuUnit.Dead and acuUnit ~= targetUnit then
+                    local ux = acuPos[1] - startX
+                    local uz = acuPos[3] - startZ
+                    local acuDistSq = ux * ux + uz * uz
+
+                    -- Only flag if target is further out than the enemy ACU and the ACU sits mid-corridor
+                    if lenSq > acuDistSq then
+                        local t = (ux * dx + uz * dz) * invLenSq
+                        if t > 0.15 and t < 0.85 then
+                            local distX = acuPos[1] - (startX + t * dx)
+                            local distZ = acuPos[3] - (startZ + t * dz)
+                            if (distX * distX + distZ * distZ) <= acuLimitSq then
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     return false
 end
 
@@ -1028,6 +1051,10 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
         end
         return nil
     end
+    -- Set mapGap so that edge distances can be accurate
+    local mapGap = (aiBrain.Zones.Land.gap and aiBrain.Zones.Land.gap > 0) and aiBrain.Zones.Land.gap
+    or (MAP and MAP.gap and MAP.gap > 0 and MAP.gap) or 8
+    local defaultEdgeSteps = 160 / mapGap
  
     -- 1. DETERMINE SEARCH CENTER
     -- If main base is under heavy duress, we anchor our search from there.
@@ -1175,7 +1202,7 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
         for _, v in targetList do 
             if checkPathing then
                 -- Runs regardless of defendingBase status
-                local pathClipped = IsPathClippingPd(cdrPos, v.position, pathDefenseTargets, pathDefenseCount, v.unit)
+                local pathClipped = IsPathClippingDangerousTargets(cdrPos, v.position, pathDefenseTargets, pathDefenseCount, v.unit, enemyACUTargets, 2025)
                 if pathClipped then
                     v.pathClipped = true
                     if cdrHealth > 4000 then
@@ -1209,7 +1236,9 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                 targetDefenseThreat = v.surfaceThreat or v.unit.Blueprint.Defense.SurfaceThreatLevel or 0
             end
             local assessedThreat = math.max(surfaceThreat, targetDefenseThreat)
-            local threatGatePass = assessedThreat < v.allowedThreat or (not isDirectFireDefense and (v.distance < 2500 or acuDistanceToBase < 6400))
+            local threatWithinLimit = assessedThreat < v.allowedThreat
+            local isolatedSnapFinish = (not isDirectFireDefense) and (v.distance < 2500) and (assessedThreat <= (targetDefenseThreat + 15)) and (assessedThreat < (v.allowedThreat * 1.25))
+            local threatGatePass = (threatWithinLimit or isolatedSnapFinish) and (not v.pathClipped)
 
             if v.pathClipped then
                 threatGatePass = false
@@ -1391,12 +1420,14 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
             -- Add Edges
             if acuCurrentZone.edges then
                 for _, edge in acuCurrentZone.edges do
-                    local neighborZone = aiBrain.Zones.Land.zones[edge.zone]
+                    local neighborZone = aiBrain.Zones.Land.zones[edge.zone.id]
                     
                     if neighborZone and neighborZone.amphiblabel == acuAmphibLabel then
+                        local edgeSteps = edge.distance or defaultEdgeSteps
+                        local approxWorldDist = edgeSteps * mapGap
                         table.insert(candidateZones, {
                             zone = neighborZone,
-                            distance = edge.distance or 100,
+                            distance = approxWorldDist,
                             isCurrent = false
                         })
                     end
@@ -1415,7 +1446,7 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                 if zoneThreat > safeThreatThreshold then 
                     continue 
                 end
-                if IsPathClippingPd(cdrPos, cPos, pathDefenseTargets, pathDefenseCount) then
+                if IsPathClippingDangerousTargets(cdrPos, cPos, pathDefenseTargets, pathDefenseCount, nil, enemyACUTargets, 2025) then
                     continue
                 end
 
@@ -1455,7 +1486,7 @@ function AIAdvancedFindACUTargetRNG(aiBrain, cdr, cdrPos, movementLayer, maxRang
                 end
 
                 -- D. Distance Penalty (Slight bias to stay closer or move to closer neighbors)
-                currentScore = currentScore - (candidate.distance * 0.01)
+                currentScore = currentScore - (candidate.distance * 0.02)
 
                 -- E. Stability Bias
                 -- If scores are roughly equal, prefer the current zone to prevent jittering
@@ -4420,9 +4451,16 @@ function VisualizeSpokes(aiBrain, spokes, basePosition)
     end
 end
 
+local function IsSpokePointSafeRNG(aiBrain, pos, enemyRadius, isNaval)
+    local danger = GrabPosDangerRNG(aiBrain, pos, 40, enemyRadius or 35, true, isNaval or false, false, true)
+    local allyDefense = (danger.allySurface or 0) + (danger.allyStructure or 0) + (isNaval and (danger.allySub or 0) or 0)
+    local enemyThreat = (danger.enemySurface or 0) + (danger.enemyStructure or 0) + (isNaval and (danger.enemySub or 0) or 0)
+    return enemyThreat == 0 or allyDefense >= enemyThreat * 1.1
+end
+
 GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType)
     local defensivePoint = false
-    local dangerRadiusCheck = 20
+    local dangerRadiusCheck = 35
     local basePosition = aiBrain.BuilderManagers[baseLocation].Position
     local baseZoneId = aiBrain.BuilderManagers[baseLocation].ZoneID
     local defensiveSpokes = nil
@@ -4478,8 +4516,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                 local pt = spokePoints[i]
                 if not pt.Enabled then continue end
 
-                local enemyUnits = GetNumUnitsAroundPoint(aiBrain, categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                if enemyUnits == 0 then
+                if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                     defensivePoint = pt.Position
                     break
                 end
@@ -4560,8 +4597,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                     local pt = spokePoints[i]
                     if not pt.Enabled then continue end
 
-                    local enemyUnits = GetNumUnitsAroundPoint(aiBrain, categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                    if enemyUnits == 0 then
+                    if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                         defensivePoint = pt.Position
                         break
                     end
@@ -4641,8 +4677,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                 local pt = spokePoints[i]
                 if not pt.Enabled then continue end
 
-                local enemyUnits = GetNumUnitsAroundPoint(aiBrain, categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                if enemyUnits == 0 then
+                if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                     defensivePoint = pt.Position
                     break
                 end
@@ -4700,8 +4735,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                 local pt = spokePoints[i]
                 if not pt.Enabled then continue end
 
-                local enemyUnits = GetNumUnitsAroundPoint(aiBrain, categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                if enemyUnits == 0 then
+                if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                     defensivePoint = pt.Position
                     break
                 end
@@ -4743,8 +4777,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                         local pt = spokePoints[i]
                         if not pt.Enabled then continue end
 
-                        local enemyUnits = aiBrain:GetNumUnitsAroundPoint(categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                        if enemyUnits == 0 then
+                        if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                             defensivePoint = pt.Position
                             break
                         end
@@ -4801,8 +4834,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                     local isTMDPresent = GetSpokePointStructureType(spokePoints[i], 'TMD')
                     if isTMDPresent then continue end
 
-                    local enemyUnits = aiBrain:GetNumUnitsAroundPoint(categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                    if enemyUnits == 0 then
+                    if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                         defensivePoint = pt.Position
                         break
                     end
@@ -4852,8 +4884,7 @@ GetDefensiveSpokePointRNG = function(aiBrain, baseLocation, pointTier, pointType
                     local pt = spokePoints[i]
                     if not pt.Enabled then continue end
 
-                    local enemyUnits = aiBrain:GetNumUnitsAroundPoint(categories.LAND + categories.MOBILE, pt.Position, dangerRadiusCheck, 'Enemy')
-                    if enemyUnits == 0 then
+                    if IsSpokePointSafeRNG(aiBrain, pt.Position, dangerRadiusCheck, pointType == 'Naval') then
                         defensivePoint = pt.Position
                         break
                     end
@@ -6165,9 +6196,9 @@ CheckHighPriorityTarget = function(aiBrain, im, platoon, avoid, naval, ignoreAcu
                                 end
                             else
                                 if not unitCats.SCOUT and (not strategicBomber or (not unitCats.TECH1 or unitCats.COMMAND)) and not (v.type == 'gunship' or v.type == 'bomber') then
-                                    local priorityModifier = 1
                                     local targetDistance = VDist3Sq(v.Position, aiBrain.BrainIntel.StartPos)
                                     local tempPoint
+                                    local ignoreThreat
                                     if zoneType == 'Land' then
                                         local enemyThreat = 0
                                         local zoneId = MAP:GetZoneID(v.Position,aiBrain.Zones.Land.index)
@@ -6177,13 +6208,13 @@ CheckHighPriorityTarget = function(aiBrain, im, platoon, avoid, naval, ignoreAcu
                                             for _, e in landZone.edges do
                                                 enemyThreat = enemyThreat + e.zone.enemylandthreat
                                             end
-                                            if landZone.friendlydirectfireantisurfacethreat > enemyThreat * 1.5 then
-                                                priorityModifier = 0.5
+                                            if enemyThreat > 0 and landZone.friendlydirectfireantisurfacethreat > enemyThreat * 1.5 then
+                                                ignoreThreat = true
                                             end
                                         end
                                     end
-                                    if v.priority * priorityModifier >= 250 then
-                                        tempPoint = (v.priority * priorityModifier + (v.danger or 0))/RNGMAX(targetDistance,30*30)
+                                    if not ignoreThreat and v.priority >= 250 then
+                                        tempPoint = (v.priority + (v.danger or 0))/RNGMAX(targetDistance,30*30)
                                         if tempPoint > highestPriority then
                                             if NavUtils.CanPathTo(platoon.MovementLayer, platPos, v.Position) then
                                                 highestPriority = tempPoint
@@ -9806,11 +9837,14 @@ function GetZoneAirThreatValues(zone, playerIndex, mapDiagonalSq, globalAirToSur
     local adjacentSurfaceAA = 0
     local adjacentAirToSurface = 0
 
+    local mapGap = (MAP and MAP.gap and MAP.gap > 0) and MAP.gap or 8
+
     if zone.edges then
         for _, edge in ipairs(zone.edges) do
             local neighbor = edge.zone
             if neighbor then
-                local distSq = edge.distance * edge.distance
+                local approxWorldDist = edge.distance * mapGap
+                local worldDistSq = approxWorldDist * approxWorldDist
                 local nAir = neighbor.enemyairthreat or 0
                 local nAntiAir = neighbor.enemyantiairthreat or 0
 
@@ -9821,17 +9855,17 @@ function GetZoneAirThreatValues(zone, playerIndex, mapDiagonalSq, globalAirToSur
                 -- Fighters: Minimal decay (14400.0 = 50% threat at 120 grid steps)
                 -- Enemy ASFs 1-2 zones away will respond immediately
                 if nAirToAir > 0 then
-                    adjacentAirToAir = adjacentAirToAir + (nAirToAir / (1.0 + (distSq / 14400.0)))
+                    adjacentAirToAir = adjacentAirToAir + (nAirToAir / (1.0 + (worldDistSq / 14400.0)))
                 end
 
                 if nAirToSurface > 0 then
-                    adjacentAirToSurface = adjacentAirToSurface + (nAirToSurface / (1.0 + (distSq / 14400.0)))
+                    adjacentAirToSurface = adjacentAirToSurface + (nAirToSurface / (1.0 + (worldDistSq / 14400.0)))
                 end
 
                 -- Ground AA: Steep decay (400.0 = 50% threat at 20 grid steps)
                 -- Only models weapon range reaching across nearby zone borders
                 if nSurfaceAA > 0 then
-                    adjacentSurfaceAA = adjacentSurfaceAA + (nSurfaceAA / (1.0 + (distSq / 400.0)))
+                    adjacentSurfaceAA = adjacentSurfaceAA + (nSurfaceAA / (1.0 + (worldDistSq / 400.0)))
                 end
             end
         end

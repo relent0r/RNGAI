@@ -1094,43 +1094,7 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                 local engMoving = eng:IsUnitState("Moving")
                 if engMoving or eng:IsUnitState("Capturing") then
                     if aiBrain:GetNumUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 30, 'Enemy') > 0 then
-                        local enemyUnits = aiBrain:GetUnitsAroundPoint(categories.LAND * categories.MOBILE, platPos, 30, 'Enemy')
-                        if enemyUnits then
-                            local enemyUnitPos
-                            for _, unit in enemyUnits do
-                                enemyUnitPos = unit:GetPosition()
-                                if EntityCategoryContains(categories.SCOUT + categories.ENGINEER * (categories.TECH1 + categories.TECH2) - categories.COMMAND, unit) then
-                                    if unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                        if VDist3Sq(platPos, enemyUnitPos) < 156 then
-                                            IssueClearCommands({eng})
-                                            IssueReclaim({eng}, unit)
-                                            coroutine.yield(60)
-                                            StateUtils.ReleaseMassMarkersInBuildQueue(eng)
-                                            self:ChangeState(self.DecideWhatToDo)
-                                            return
-                                        end
-                                    end
-                                elseif EntityCategoryContains(categories.LAND * categories.MOBILE - categories.SCOUT, unit) then
-                                    --RNGLOG('MexBuild found enemy unit, try avoid it')
-                                    if VDist3Sq(platPos, enemyUnitPos) < 156 and unit and not unit.Dead and unit:GetFractionComplete() == 1 then
-                                        --RNGLOG('MexBuild found enemy engineer or scout, try reclaiming')
-                                        IssueClearCommands({eng})
-                                        IssueReclaim({eng}, unit)
-                                        coroutine.yield(70)
-                                        StateUtils.ReleaseMassMarkersInBuildQueue(eng)
-                                        self:ChangeState(self.DecideWhatToDo)
-                                        return
-                                    else
-                                        IssueClearCommands({eng})
-                                        IssueMove({eng}, RUtils.AvoidLocation(enemyUnitPos, platPos, 50))
-                                        coroutine.yield(70)
-                                        StateUtils.ReleaseMassMarkersInBuildQueue(eng)
-                                        self:ChangeState(self.DecideWhatToDo)
-                                        return
-                                    end
-                                end
-                            end
-                        end
+                        StateUtils.CheckEngineerReclaimOrEvadeLoop(eng, aiBrain, 100)
                     end
                 end
                 coroutine.yield(20)

@@ -294,6 +294,12 @@ AIPlatoonRNG = Class(AIBasePlatoon) {
                 if not unit['rngdata'].smartPos then
                     unit['rngdata'].smartPos = {0,0,0}
                 end
+                if unitBp.Intel and unitBp.Intel.RadarRadius and not unit['rngdata'].IntelRadius then
+                    unit['rngdata'].IntelRadius = unitBp.Intel.RadarRadius
+                end
+                if unitBp.Intel and unitBp.Intel.SonarRadius and not unit['rngdata'].SonarRadius then
+                    unit['rngdata'].SonarRadius = unitBp.Intel.SonarRadius
+                end
                 if not unitCats.ENGINEER then
                     unit:RemoveCommandCap('RULEUCC_Reclaim')
                     unit:RemoveCommandCap('RULEUCC_Repair')

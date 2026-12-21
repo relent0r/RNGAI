@@ -579,6 +579,23 @@ AIPlatoonLandAssaultBehavior = Class(AIPlatoonRNG) {
             if not path or navigateDistSq > walkDistThresholdSq then
                 if reason ~= "TooMuchThreat" or navigateDistSq > walkDistThresholdSq then
                     --self:LogDebug(string.format('platoon is going to use transport'))
+                    if self.Home and self.LocationType then
+                        local hx = self.Pos[1] - self.Home[1]
+                        local hz = self.Pos[3] - self.Home[3]
+                        local homeDistance = hx * hx + hz * hz
+                        if homeDistance < 6400 and aiBrain.BuilderManagers[self.LocationType].FactoryManager.RallyPoint then
+                            --self:LogDebug(string.format('No transport used and close to base, move to rally point'))
+                            local rallyPoint = aiBrain.BuilderManagers[self.LocationType].FactoryManager.RallyPoint
+                            local rx = self.Pos[1] - rallyPoint[1]
+                            local rz = self.Pos[3] - rallyPoint[3]
+                            local rallyPointDist = rx * rx + rz * rz
+                            if rallyPointDist > 144 then
+                                local units = self:GetPlatoonUnits()
+                                IssueMove(units, rallyPoint )
+                            end
+                            coroutine.yield(20)
+                        end
+                    end
                     self:ChangeState(self.Transporting)
                     return
                 elseif (reason == "TooMuchThreat" and table.getn(threats) > 0) and NavUtils.CanPathTo(self.MovementLayer, self.Pos, builderData.Position) then

@@ -11,6 +11,7 @@ local BuilderManager = import("/mods/RNGAI/lua/AI/BuilderFramework/buildermanage
 local Builder = import("/mods/RNGAI/lua/AI/BuilderFramework/builder.lua")
 local AIUtils = import("/lua/ai/aiutilities.lua")
 local RUtils = import('/mods/RNGAI/lua/AI/RNGUtilities.lua')
+local NavUtils = import('/lua/sim/NavUtils.lua')
 local ScenarioUtils = import('/lua/sim/ScenarioUtilities.lua')
 
 local TableGetn = table.getn

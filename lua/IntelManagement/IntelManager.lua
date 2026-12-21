@@ -1529,7 +1529,7 @@ IntelManager = Class {
             mainBaseZoneID = aiBrain.BuilderManagers['MAIN'].ZoneID
             coroutine.yield(20)
         end
-        local debugFocusZoneID = false
+        local debugFocusZoneID = {Land = false, Naval = false, Air = false}
         local zoneTypes = {
                 'Land',
                 'Naval',
@@ -1719,7 +1719,7 @@ IntelManager = Class {
                         self.FrontlinePressureCount = totalFrontlinePressure
                         self.ContestedIncomeCount = totalContestedIncomeZones
 
-                    if debugFocusZoneID then
+                    if debugFocusZoneID['Land'] then
                             WARN(string.format("RNGLOG AUDIT: --- TUNING DATA FOR ZONE %s ---", tostring(id)))
                             WARN(string.format("  [CONTROL SCORE: %.3f]", v.staticcontrolscore))
                             LOG(string.format("    > EnemyDist:    (1.0 - %.2f) * %.1f = %.2f", enemyDistValue, weightTable.control.enemyDistanceWeight, (1.0 - enemyDistValue) * weightTable.control.enemyDistanceWeight))
@@ -1985,15 +1985,37 @@ IntelManager = Class {
                                 ((v.friendlyantinavythreat or 0) * weightTable.naval.defenseNavyThreatWeight)
                             )
 
-                            if debugFocusZoneID then
+                            if debugFocusZoneID['Naval'] then
                                 self.VisualDebugData = self.VisualDebugData or {}
                                 if v.pos then
+                                    local coastalBombardVal = (navalData and navalData.coastalBombardValue) or 0
+                                    local coastalRaidVal = (navalData and navalData.coastalRaidValue) or 0
+                                    local coastalDefenseVal = (navalData and navalData.coastalDefenseValue) or 0
+                                    local enemyNavalThreatVal = v.enemynavalthreat or 0
+                                    local friendlyAntiNavyVal = v.friendlyantinavythreat or 0
+
                                     self.VisualDebugData[id] = {
                                         pos = v.pos,
-                                        controlRadius = math.max(1, v.staticcontrolscore * 4),
-                                        raidRadius = math.max(1, v.staticraidscore * 4),
+                                        controlRadius = math.max(1, (v.staticcontrolscore or 0) * 4),
+                                        raidRadius = math.max(1, (v.staticraidscore or 0) * 4),
+                                        defenseRadius = math.max(1, (v.staticdefensescore or 0) * 4),
+                                        coastalBombardRadius = math.max(1, coastalBombardVal * 2),
+                                        coastalRaidRadius = math.max(1, coastalRaidVal * 2),
+                                        coastalDefenseRadius = math.max(1, coastalDefenseVal * 2),
+                                        enemyNavalThreatRadius = math.max(1, enemyNavalThreatVal * 2),
+                                        friendlyAntiNavyRadius = math.max(1, friendlyAntiNavyVal * 2),
                                         parentPos = nil
                                     }
+
+                                    -- Trace structural paths for naval BFS without drawing yet
+                                    if homeDepths[id] and homeDepths[id] > 0 then
+                                        for _, edge in ipairs(v.edges or {}) do
+                                            if edge.zone and edge.zone.id and edge.zone.pos and homeDepths[edge.zone.id] and homeDepths[edge.zone.id] < homeDepths[id] then
+                                                self.VisualDebugData[id].parentPos = edge.zone.pos
+                                                break
+                                            end
+                                        end
+                                    end
                                 end
                             end
                         end
@@ -2037,7 +2059,7 @@ IntelManager = Class {
                         v.airFighterThreat = totalFighterThreat
                         v.staticsurfaceairscore = (airSurfacePotentialThreat * weightTable.airsurface.incomeValueWeight) - airRisk
                         v.airToSurfaceRisk = airSurfacePotentialThreat + airRisk
-                        --[[
+                        if debugFocusZoneID['Air'] then
                             -- =====================================
                             -- LIVE VISUAL DEBUG ENGINE INJECTION
                             -- =====================================
@@ -2062,7 +2084,7 @@ IntelManager = Class {
                                     end
                                 end
                             end
-                            ]]
+                        end
                     end
 
                 end
@@ -2071,80 +2093,115 @@ IntelManager = Class {
         end
     end,
 
-    ZoneRenderDebugThread = function(self)
+ZoneRenderDebugThread = function(self)
         -- Wait until data starts populating
         while not self.VisualDebugData do
             coroutine.yield(10)
         end
 
         local aiBrain = self.Brain
-        
+        local debugMode = self.VisualDebugMode or 'naval'
+
+        local modeConfig = {
+            naval = {
+                frontlineZones = self.CurrentNavalFrontLineZones,
+                zoneMap = aiBrain.Zones and aiBrain.Zones.Naval and aiBrain.Zones.Naval.zones,
+                frontlineColor = '00FFFF',
+            },
+            air = {
+                frontlineZones = self.CurrentFrontLineZones,
+                zoneMap = aiBrain.Zones and aiBrain.Zones.Land and aiBrain.Zones.Land.zones,
+                frontlineColor = 'FFFFFF',
+            },
+            land = {
+                frontlineZones = self.CurrentFrontLineZones,
+                zoneMap = aiBrain.Zones and aiBrain.Zones.Land and aiBrain.Zones.Land.zones,
+                frontlineColor = 'FFFFFF',
+            },
+        }
+
         while aiBrain.Result ~= "defeat" do
             local currentTime = GetGameTimeSeconds()
-            -- Render every single tick for solid, non-flickering visuals
-            for id, data in self.VisualDebugData do
-                if data.pos then
-                    -- 0000FF: blue, control score intensity.
-                    if data.controlRadius then
-                        DrawCircle(data.pos, data.controlRadius, '0000FF')
-                    end
-                    
-                    -- ffFF0000: opaque red, raid score intensity.
-                    if data.raidRadius then
-                        DrawCircle(data.pos, data.raidRadius, 'ffFF0000')
-                    end 
+            local activeCfg = modeConfig[debugMode] or modeConfig.naval
+            local brainArmyIndex = aiBrain:GetArmyIndex()
+            local focusedArmyIndex = GetFocusArmy() -- confirm sim Lua availability / custom focus tracker in your build
 
-                    -- ff00FF00: opaque green, air-surface score intensity.
-                    if data.airSurfaceRadius then
-                        DrawCircle(data.pos, data.airSurfaceRadius, 'ff00FF00')
-                    end
-                    DrawCircle(data.pos, data.airSurfaceRadius, 'ff00FF00')
+            if focusedArmyIndex == brainArmyIndex then
+                for id, data in self.VisualDebugData do
+                    if data.pos then
+                        -- Core score rings
+                        if data.controlRadius then
+                            DrawCircle(data.pos, data.controlRadius, '0000FF')
+                        end
+                        if data.raidRadius then
+                            DrawCircle(data.pos, data.raidRadius, 'ffFF0000')
+                        end
+                        if data.defenseRadius then
+                            DrawCircle(data.pos, data.defenseRadius, '00FF7F')
+                        end
 
-                    -- ffFF00FF: opaque magenta, air risk.
-                    if data.airRiskRadius then
-                        DrawCircle(data.pos, data.airRiskRadius, 'ffFF00FF')
-                    end
+                        -- Naval coastal & threat rings
+                        if data.coastalBombardRadius then
+                            DrawCircle(data.pos, data.coastalBombardRadius, 'ffFFA500')
+                        end
+                        if data.coastalRaidRadius then
+                            DrawCircle(data.pos, data.coastalRaidRadius, 'ffFF6347')
+                        end
+                        if data.coastalDefenseRadius then
+                            DrawCircle(data.pos, data.coastalDefenseRadius, '00BFFF')
+                        end
+                        if data.enemyNavalThreatRadius then
+                            DrawCircle(data.pos, data.enemyNavalThreatRadius, 'ffDC143C')
+                        end
+                        if data.friendlyAntiNavyRadius then
+                            DrawCircle(data.pos, data.friendlyAntiNavyRadius, '32CD32')
+                        end
 
-                    -- FF69B4: pink, air-surface risk.
-                    if data.airSurfaceRisk then
-                        DrawCircle(data.pos, data.airSurfaceRisk, 'FF69B4')
-                    end
+                        -- Air rings (guarded so nil values do not pass nil radius to DrawCircle)
+                        if data.airSurfaceRadius then
+                            DrawCircle(data.pos, data.airSurfaceRadius, 'ff00FF00')
+                        end
+                        if data.airRiskRadius then
+                            DrawCircle(data.pos, data.airRiskRadius, 'ffFF00FF')
+                        end
+                        if data.airSurfaceRisk then
+                            DrawCircle(data.pos, data.airSurfaceRisk, 'FF69B4')
+                        end
+                        if data.airFighterThreat then
+                            DrawCircle(data.pos, data.airFighterThreat, 'ffFF0000')
+                        end
 
-                    -- ffFF0000: opaque red, fighter threat.
-                    if data.airFighterThreat then
-                        DrawCircle(data.pos, data.airFighterThreat, 'ffFF0000')
-                    end
-                    
-                    -- ffFFFF00: opaque yellow, BFS paths back to base.
-                    if data.parentPos then
-                        DrawLinePop(data.pos, data.parentPos, 'ffFFFF00')
-                    end
+                        -- BFS path back to base
+                        if data.parentPos then
+                            DrawLinePop(data.pos, data.parentPos, 'ffFFFF00')
+                        end
 
-                    -- Render Active Return Choices (Decays after 5 seconds)
-                    if data.selectionExpiry and data.selectionExpiry > currentTime then
-                        if data.lastSelectionType == 'raid' then
-                            -- ffFF4500: opaque orange-red, active raid target.
-                            DrawCircle(data.pos, 6, 'ffFF4500') 
-                            DrawCircle(data.pos, 8, 'ffFF4500')
-                        elseif data.lastSelectionType == 'control' then
-                            -- ff00FFFF: opaque cyan, active control target.
-                            DrawCircle(data.pos, 6, 'ff00FFFF')
-                            DrawCircle(data.pos, 8, 'ff00FFFF')
-                        else
-                            -- ffFF00FF: opaque magenta, other active target types.
-                            DrawCircle(data.pos, 6, 'ffFF00FF')
-                            DrawCircle(data.pos, 8, 'ffFF00FF')
+                        -- Active selection choices (decays after 5 seconds)
+                        if data.selectionExpiry and data.selectionExpiry > currentTime then
+                            if data.lastSelectionType == 'raid' then
+                                DrawCircle(data.pos, 6, 'ffFF4500')
+                                DrawCircle(data.pos, 8, 'ffFF4500')
+                            elseif data.lastSelectionType == 'control' then
+                                DrawCircle(data.pos, 6, 'ff00FFFF')
+                                DrawCircle(data.pos, 8, 'ff00FFFF')
+                            else
+                                DrawCircle(data.pos, 6, 'ffFF00FF')
+                                DrawCircle(data.pos, 8, 'ffFF00FF')
+                            end
+                        end
+                    end
+                end
+
+                if activeCfg.frontlineZones and activeCfg.zoneMap then
+                    for id, _ in activeCfg.frontlineZones do
+                        local zoneEntry = activeCfg.zoneMap[id]
+                        if zoneEntry and zoneEntry.pos then
+                            DrawCircle(zoneEntry.pos, 10, activeCfg.frontlineColor)
                         end
                     end
                 end
             end
-            for id, data in self.CurrentFrontLineZones do
-                if aiBrain.Zones.Land.zones[id] then
-                    local renderPos = aiBrain.Zones.Land.zones[id].pos
-                    -- FFFFFF: white, current frontline zone.
-                    DrawCircle(renderPos, 10, 'FFFFFF')
-                end
-            end
+
             coroutine.yield(2)
         end
     end,
@@ -2334,6 +2391,253 @@ IntelManager = Class {
         return bestZone.id, bestPos
     end,
 
+    GetBestNavalZoneForPlatoon = function(self, platoon, zonetype, origZoneID, bSkipPathability)
+        local aiBrain = self.Brain
+        local movementLayer = platoon.MovementLayer or 'Water'
+        local zoneGroup = aiBrain.Zones and aiBrain.Zones.Naval
+        local zones = zoneGroup and zoneGroup.zones
+        if not zones or table.empty(zones) then
+            return nil, nil
+        end
+
+        local platPos = platoon.Pos or platoon:GetPlatoonPosition()
+        if not platPos then
+            return nil, nil
+        end
+
+        local mode = string.lower(zonetype or 'control')
+        local weightTable = self.NavalZoneWeightTable or self.ZoneWeightTable or {}
+        local weights = weightTable[mode] or weightTable['control'] or {}
+
+        local playableArea = import('/mods/RNGAI/lua/FlowAI/framework/mapping/Mapping.lua').GetPlayableAreaRNG()
+        local mapDiagonalSq = VDist2Sq(playableArea[1], playableArea[2], playableArea[3], playableArea[4])
+        if mapDiagonalSq <= 0 then
+            mapDiagonalSq = 1
+        end
+        
+        -- Assign platoon threat values
+        local myDirectSurf = platoon.CurrentPlatoonThreatDirectFireAntiSurface or 0
+        local myIndirectSurf = platoon.CurrentPlatoonThreatIndirectFireAntiSurface or 0
+        local myAntiSurface = platoon.CurrentPlatoonThreatAntiSurface or 0
+        local myAntiNavy = platoon.CurrentPlatoonThreatAntiNavy or 0
+        local myAntiAir = platoon.CurrentPlatoonThreatAntiAir or 0
+
+        local stabilityWeight = weights.stabilityWeight or 1.0
+        local rallyPointBonus = weights.rallyPointBonus or 2.5
+
+        local controlWeight = weights.controlPriorityWeight or 1.0
+        local coastalStructWeight = weights.coastalStructureWeight or 0.65
+        local coastalLandWeight = weights.coastalLandWeight or 0.65
+        local airDefenseWeight = weights.airDefenseWeight or 0.35
+
+        local bestZone = nil
+        local bestScore = nil
+        local bestPos = nil
+
+        local noTransportsAvailable = not aiBrain.TransportPool or (aiBrain.TransportPressure and aiBrain.TransportPressure.PressureLevel > 2)
+        local minThreshold = 0
+        if weights.minThreshold then
+            local platoonThreat = platoon.CurrentPlatoonThreatAntiSurface or platoon.CurrentPlatoonThreatAntiNavy or 0
+            local reduction = weights.threatScale and (platoonThreat / weights.threatScale) or 0
+            minThreshold = math.max(weights.minFloor or 0, weights.minThreshold - reduction)
+        end
+
+        local GetNavalPlatoonMaxRangeRNG = import('/mods/RNGAI/lua/AI/RNGUtilities.lua').GetNavalPlatoonMaxRangeRNG
+        local maxRange, selectedWeaponArc = nil, nil
+        if movementLayer == 'Water' then
+            maxRange, selectedWeaponArc = GetNavalPlatoonMaxRangeRNG(aiBrain, platoon)
+        end
+
+        local currentNavalFrontlines = self.CurrentNavalFrontLineZones or {}
+
+        for id, v in zones do
+            if not v or not v.pos then
+                continue
+            end
+
+            -- 1. Pathability & reachability gate
+            local canPathTo = false
+            if movementLayer == 'Air' then
+                canPathTo = true
+            elseif movementLayer == 'Water' then
+                if bSkipPathability then
+                    canPathTo = true
+                elseif AIAttackUtils.CheckNavalPathingRNG then
+                    canPathTo = AIAttackUtils.CheckNavalPathingRNG(aiBrain, platoon, v.pos, maxRange, selectedWeaponArc) ~= nil
+                else
+                    canPathTo = true
+                end
+            elseif v.label and platoon.Label and v.label == platoon.Label then
+                canPathTo = true
+            elseif movementLayer == 'Amphibious' and platoon.Label == v.amphiblabel then
+                canPathTo = true
+            elseif not noTransportsAvailable then
+                canPathTo = true
+            end
+            if not canPathTo then
+                continue
+            end
+
+            -- 2. Base Strategic Score (Naval Control > Coastal Offense > Air Defense)
+            local navalData = v.navaldata or {}
+            local baseScore = 0
+            if mode == 'raid' then
+                baseScore = v.staticraidscore or 0
+            elseif mode == 'aadefense' then
+                -- Platoon with no AA capability cannot fulfill an aadefense role
+                if myAntiAir <= 0 then
+                    continue
+                end
+                baseScore = v.staticdefensescore or v.staticaascore or 0
+            else
+                -- Only include static control score if the platoon can actually fight surface or sub targets
+                if myAntiSurface > 0 or myAntiNavy > 0 then
+                    baseScore = v.staticcontrolscore or 0
+                end
+            end
+
+            local coastalStructScore = 0
+            local coastalLandScore = 0
+            if myAntiSurface > 0 then
+                coastalStructScore = (navalData.coastalBombardValue or 0) + ((v.enemystructurethreat or 0) * 0.5)
+                coastalLandScore = (navalData.coastalRaidValue or 0) * 0.5
+                for _, coastalData in pairs(navalData.coastalLandZones or {}) do
+                    local lZone = coastalData and coastalData.zone
+                    if lZone and (lZone.status == 'Hostile' or lZone.status == 'Contested') then
+                        coastalStructScore = coastalStructScore + ((lZone.enemystructurethreat or 0) * 0.25)
+                        coastalLandScore = coastalLandScore + ((lZone.enemylandthreat or 0) * 0.25)
+                    end
+                end
+            end
+
+            local airDefenseScore = 0
+            local enemyAirThreat = 0
+            if myAntiAir > 0 then
+                enemyAirThreat = v.enemyantiairthreat or v.enemyairthreat or 0
+                if enemyAirThreat > 0 then
+                    airDefenseScore = (myAntiAir - enemyAirThreat) * 0.2
+                end
+            end
+
+            local priorityScore = (baseScore * controlWeight)
+                + (coastalStructScore * coastalStructWeight)
+                + (coastalLandScore * coastalLandWeight)
+                + (airDefenseScore * airDefenseWeight)
+
+            -- 3. Dynamic Distance (squared)
+            local distSq = VDist2Sq(platPos[1], platPos[3], v.pos[1], v.pos[3])
+            local distanceValue = distSq / mapDiagonalSq
+            local origZoneSame = id == origZoneID
+
+            -- 4. Threat opportunity & zone pressure
+            local threatValue = RUtils.GetThreatOportunityValue and RUtils.GetThreatOportunityValue(v, mode, platoon, origZoneSame) or 0
+            local zonePressureValue = RUtils.GetZonePressureValue and RUtils.GetZonePressureValue(RUtils.IsEnemyStartClose(v), v, platoon, mode, origZoneSame) or 0
+            local currentStab = 0
+            if origZoneSame then
+                currentStab = stabilityWeight
+                priorityScore = priorityScore + currentStab
+            end
+
+            -- 5. Final Calculation
+            local finalScore = priorityScore
+                + (threatValue * (weights.threatOpportunityWeight or 0))
+                - (distanceValue * (weights.zoneDistanceWeight or 0))
+                - (zonePressureValue * (weights.zonePressureWeight or 0))
+
+            if mode == 'aadefense' and RUtils.GetAASaturationPenalty then
+                local saturationPenalty = RUtils.GetAASaturationPenalty(v)
+                finalScore = finalScore - saturationPenalty
+            end
+
+            -- 6. Staging / Coastal Base Protection Bonus
+            if v.edges then
+                for _, edge in ipairs(v.edges) do
+                    local neighbor = edge.zone
+                    if neighbor and neighbor.BuilderManager and neighbor.BuilderManager.FactoryManager and neighbor.BuilderManager.FactoryManager.LocationActive then
+                        if (neighbor.enemyantisurfacethreat or neighbor.enemynavalthreat or 0) > 0 then
+                            finalScore = finalScore + rallyPointBonus
+                            break
+                        end
+                    end
+                end
+            end
+
+            ---------------------------------------------------------
+            -- CONTEXT-RICH LOGGING BLOCK
+            ---------------------------------------------------------
+            --[[
+            local debugType = 'control' -- e.g., 'aadefense' or 'raid'
+
+            if debugType == 'all' or mode == debugType then
+                if bestScore == nil or finalScore > bestScore then
+                    local eAir = v.enemyantiairthreat or v.enemyairthreat or 0
+                    local fAir = v.friendlylandantiairthreat or 0
+                    local eNavy = v.enemynavalthreat or 0
+                    local fNavy = v.friendlyantinavythreat or 0
+
+                    LOG(string.format("RNGAI Naval Selection | Type: %-9s | Zone: %s | Platoon: %s", mode, tostring(v.id or id), platoon.PlatoonName or 'N/A'))
+                    LOG(string.format("  > Score: %.2f (Prio: %.2f | Opp: +%.2f | Dist: -%.2f | Press: -%.2f | Stab: +%.1f)", finalScore, priorityScore, (threatValue * (weights.threatOpportunityWeight or 0)), (distanceValue * (weights.zoneDistanceWeight or 0)), (zonePressureValue * (weights.zonePressureWeight or 0)), currentStab))
+                    LOG(string.format("  > Coastal: Struct=%.2f Land=%.2f | AA=%.2f", coastalStructScore, coastalLandScore, airDefenseScore))
+                    LOG(string.format("  > Threat Balance: Zone[NavyE:%.1f/NavyF:%.1f/AirE:%.1f] Platoon[Surf:%.1f/AA:%.1f]", eNavy, fNavy, eAir, (platoon.CurrentPlatoonThreatAntiSurface or 0), myAirThreat))
+                end
+            end
+            ]]
+
+            if bestScore == nil or finalScore > bestScore then
+
+                --LOG(string.format('NAV_ZONE | plat=%s | mode=%s | id=%s | status=%s | staticCtrl=%.2f | staticRaid=%.2f | staticDef=%.2f | bombVal=%.2f | raidVal=%.2f | defVal=%.2f | cStruct=%.2f | cLand=%.2f | eNavy=%.2f | eStruct=%.2f | eAA=%.2f | prio=%.2f | final=%.2f', tostring(platoon.PlatoonName or platoon.BuilderName or 'unk'), tostring(mode), tostring(v.id or id), tostring(v.status or 'nil'), tonumber(v.staticcontrolscore or 0), tonumber(v.staticraidscore or 0), tonumber(v.staticdefensescore or v.staticaascore or 0), tonumber(navalData.coastalBombardValue or 0), tonumber(navalData.coastalRaidValue or 0), tonumber(navalData.coastalDefenseValue or 0), tonumber(coastalStructScore), tonumber(coastalLandScore), tonumber(v.enemynavalthreat or 0), tonumber(v.enemystructurethreat or 0), tonumber(enemyAirThreat), tonumber(priorityScore or 0), tonumber(finalScore or 0)))
+
+
+                bestScore = finalScore
+                bestZone = v
+                bestPos = v.pos
+
+                -- 7. Edge Awareness: Guard contested/hostile naval border without retreating past home base
+                if (mode == 'control' or mode == 'aadefense') and currentNavalFrontlines[id] then
+                    local myBasePos = aiBrain.BrainIntel.StartPos
+                    local worstEdge = nil
+                    local maxIncomingThreat = nil
+
+                    for _, edge in ipairs(v.edges or {}) do
+                        local neighbor = edge.zone
+                        if neighbor and neighbor.midpoint and (neighbor.status == 'Hostile' or neighbor.status == 'Contested') then
+                            local distCenterSq = VDist2Sq(v.pos[1], v.pos[3], myBasePos[1], myBasePos[3])
+                            local distEdgeSq = VDist2Sq(edge.midpoint[1], edge.midpoint[3], myBasePos[1], myBasePos[3])
+
+                            if distEdgeSq >= (distCenterSq * 0.9) then
+                                local neighborThreat = (mode == 'aadefense')
+                                    and (neighbor.enemyantiairthreat or neighbor.enemyairthreat or 0)
+                                    or (neighbor.enemynavalthreat or neighbor.enemyantisurfacethreat or 0)
+                                if maxIncomingThreat == nil or neighborThreat > maxIncomingThreat then
+                                    maxIncomingThreat = neighborThreat
+                                    worstEdge = edge
+                                end
+                            end
+                        end
+                    end
+
+                    if worstEdge then
+                        bestPos = worstEdge.midpoint
+                    end
+                end
+            end
+        end
+
+        if not bestZone or (bestScore ~= nil and bestScore < minThreshold) then
+            return nil, nil
+        end
+
+        --if bestZone and self.VisualDebugData then
+        --    local zoneKey = bestZone.id or bestZoneId
+        --    self.VisualDebugData[zoneKey] = self.VisualDebugData[zoneKey] or {}
+        --    self.VisualDebugData[zoneKey].pos = bestPos
+        --    self.VisualDebugData[zoneKey].lastSelectionType = mode
+        --    self.VisualDebugData[zoneKey].selectionExpiry = GetGameTimeSeconds() + 15.0
+        --end
+
+        return bestZone.id, bestPos
+    end,
+
     ZoneAlertThreadRNG = function(self)
         local threatTypes = {
             'Land',
@@ -2406,7 +2710,6 @@ IntelManager = Class {
     end,
 
     UpdateThreatMemoryScan = function(self, timeNow, threatType)
-        local gridSize = self.IMAPConfig.IMAPSize
         local scanData = self.Brain:GetThreatsAroundPosition(
             {ScenarioInfo.size[1]/2, 0, ScenarioInfo.size[2]/2},
             16, true, threatType
@@ -2423,23 +2726,6 @@ IntelManager = Class {
                 if threatVal > 0 then
                     -- Active threat sighted: lock in the highest peak seen
                     cell.IMAPHistoricalThreat[threatType] = math.max(cell.IMAPHistoricalThreat[threatType] or 0, threatVal)
-                else
-                    -- Threat is 0 at this position
-                    if cell.IntelCoverage then
-                        -- If we have active radar/vision and it's empty, wipe it instantly
-                        cell.IMAPHistoricalThreat[threatType] = 0
-                    else
-                        -- It's in the fog of war. Decay the memory based on elapsed time!
-                        local lastUpdate = cell.LastThreatUpdate or timeNow
-                        local timeDelta = timeNow - lastUpdate
-                        local currentHist = cell.IMAPHistoricalThreat[threatType] or 0
-                        
-                        if currentHist > 0 and timeDelta > 0 then
-                            -- Decay Rate: Loses 0.5 threat points per second in the dark
-                            -- (Adjust 0.5 to change how "forgetful" or "paranoid" the AI is)
-                            cell.IMAPHistoricalThreat[threatType] = math.max(0, currentHist - (timeDelta * 0.5))
-                        end
-                    end
                 end
                 cell.LastThreatUpdate = timeNow
                 cell['LastUpdate_' .. threatType] = timeNow
@@ -2470,6 +2756,7 @@ IntelManager = Class {
             self:AssignIMAPThreat(aiBrain, 'Land', gameTime)
             self:AssignIMAPThreat(aiBrain, 'Naval', gameTime)
             self:AssignIMAPThreat(aiBrain, 'Air', gameTime)
+            self:DecayMapThreatMemory(gameTime, threatTypes)
             self.ProductionZones = {}
             self:AssignThreatToFactories(aiBrain.Zones['Land'].zones, 'Land')
             self:AssignThreatToFactories(aiBrain.Zones['Naval'].zones, 'Naval')
@@ -2582,6 +2869,56 @@ IntelManager = Class {
             end
         end
         self.LabelIMAPThreat[zoneType] = labelTable
+    end,
+
+    DecayMapThreatMemory = function(self, timeNow, threatMemoryTypes)
+        local function DecayGridCellThreat(cell, threatType, timeNow, decayRate)
+            if not cell or not cell.IMAPHistoricalThreat then
+                return
+            end
+            local histVal = cell.IMAPHistoricalThreat[threatType] or 0
+            if histVal <= 0 then
+                return
+            end
+            if cell.IMAPCurrentThreat and (cell.IMAPCurrentThreat[threatType] or 0) > 0 then
+                return
+            end
+            if not cell.LastHistDecay then
+                cell.LastHistDecay = {}
+            end
+            local lastDecay = cell.LastHistDecay[threatType] or cell['LastUpdate_' .. threatType] or timeNow
+            cell.LastHistDecay[threatType] = timeNow
+            local elapsed = timeNow - lastDecay
+            if elapsed > 0 then
+                local nextVal = math.max(0, histVal - (elapsed * decayRate))
+                if nextVal < 0.1 then
+                    nextVal = 0
+                end
+                cell.IMAPHistoricalThreat[threatType] = nextVal
+
+            end
+        end
+
+        local aiBrain = self.Brain
+
+        local gridSize = aiBrain.BrainIntel and aiBrain.BrainIntel.IMAPConfig and aiBrain.BrainIntel.IMAPConfig.IMAPSize
+        
+        if not gridSize or not self.MapIntelGrid then
+            return
+        end
+        for gx = 1, gridSize do
+            local row = self.MapIntelGrid[gx]
+            if row then
+                for gz = 1, gridSize do
+                    local cell = row[gz]
+                    if cell and cell.Enabled ~= false and cell.IMAPHistoricalThreat then
+                        for _, ttype in threatMemoryTypes do
+                            DecayGridCellThreat(cell, ttype, timeNow, 0.5)
+                        end
+                    end
+                end
+            end
+        end
     end,
 
     ZoneFriendlyIntelMonitorRNG = function(self)
