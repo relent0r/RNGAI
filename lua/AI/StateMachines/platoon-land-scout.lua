@@ -111,7 +111,7 @@ AIPlatoonLandScoutBehavior = Class(AIPlatoonRNG) {
                             StateUtils.IssueNavigationMove(scout, zonePos)
                             coroutine.yield(40)
                             if self.BuilderData and self.BuilderData.SupportUnit and not self.BuilderData.SupportUnit.Dead then
-                                LOG('We had a support unit so we should try to keep it in the builder data')
+                                --LOG('We had a support unit so we should try to keep it in the builder data')
                                 self.BuilderData = {
                                     SupportUnit = self.BuilderData.SupportUnit,
                                 }

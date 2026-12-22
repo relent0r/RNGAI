@@ -549,7 +549,19 @@ FactoryBuilderManager = Class(BuilderManager) {
     ---@param finishedUnit Unit
     FactoryFinishBuilding = function(self,factory,finishedUnit)
         --RNGLOG('RNG FactorFinishedbuilding')
-        if not factory['rngdata'].initialbuildcomplete then
+        if not factory['rngdata'] then
+            factory['rngdata'] = {}
+        end
+
+        local remainingQueue = factory['rngdata'].initialqueueremaining
+        if remainingQueue and remainingQueue > 0 then
+            remainingQueue = remainingQueue - 1
+            factory['rngdata'].initialqueueremaining = remainingQueue
+            if remainingQueue <= 0 then
+                factory['rngdata'].initialqueueremaining = nil
+                factory['rngdata'].initialbuildcomplete = true
+            end
+        elseif not factory['rngdata'].initialbuildcomplete then
             factory['rngdata'].initialbuildcomplete = true
         end
         if EntityCategoryContains(categories.ENGINEER, finishedUnit) then
@@ -772,6 +784,11 @@ FactoryBuilderManager = Class(BuilderManager) {
             end
             rally = position
         end
+        
+        if EntityCategoryContains(categories.NAVAL, factory) then
+            local isWaterRally = rally and (GetTerrainHeight(rally[1], rally[3]) < GetSurfaceHeight(rally[1], rally[3])) or false
+            if not isWaterRally then rally = RUtils.GetRallyPoint(self.Brain, 'Water', position, 5, 60) or position end
+        end
 
         IssueClearFactoryCommands({factory})
         IssueFactoryRallyPoint({factory}, rally)
@@ -797,25 +814,33 @@ FactoryBuilderManager = Class(BuilderManager) {
         if not queue then
             queue = backupqueue
         end
+
         local template = {
             'InitialBuildQueueRNG',
             '',
         }
+        local rngData = factory['rngdata']
+        if not rngData then
+            rngData = {}
+            factory['rngdata'] = rngData
+        end
+        rngData.initialqueueremaining = 0
+        rngData.initialbuildcomplete = false
+
         for k, v in queue do
             local templateData = PlatoonTemplates[v]
             local customData = self.Brain.CustomUnits[v]
             for c, b in templateData.FactionSquads[faction] do
+                local squadEntry = b
                 if customData and customData[faction] then
                     --LOG('*AI DEBUG: Replacement unit found!')
                     local replacement = self:GetCustomReplacement(b, v, faction)
                     if replacement then
-                        table.insert(template, replacement)
-                    else
-                        table.insert(template, b)
+                        squadEntry = replacement
                     end
-                else
-                    table.insert(template, b)
                 end
+                table.insert(template, squadEntry)
+                rngData.initialqueueremaining = rngData.initialqueueremaining + 1
             end
         end
         --RNGLOG('Generated Template is '..repr(template))

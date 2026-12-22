@@ -1023,6 +1023,9 @@ StructureManager = Class {
                     if factoryList then
                         for _, fact in factoryList do
                             if fact and not fact.Dead and fact.Blueprint.CategoriesHash[type] and fact.Blueprint.CategoriesHash[tech] then
+                                if not fact['rngdata'] then
+                                    fact['rngdata'] = {}
+                                end
                                 if hqFlag then
                                     if not fact.Blueprint.CategoriesHash.SUPPORTFACTORY then
                                         if not fact:IsUnitState('Upgrading') then

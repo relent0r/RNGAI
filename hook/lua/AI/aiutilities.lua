@@ -484,8 +484,8 @@ function AIFindUndefendedBrainTargetInRangeRNG(aiBrain, platoon, squad, maxRange
         local energy = eco.BuildCostEnergy or 0
         local value = mass + (energy * 0.01)
         local ecoBonus = value * 0.5
-    
-        return distance - ecoBonus
+
+        return math.sqrt(distance) - ecoBonus
     end
     local fallbackShieldedTargets = {}
     local position = platoon:GetPlatoonPosition()
@@ -497,16 +497,16 @@ function AIFindUndefendedBrainTargetInRangeRNG(aiBrain, platoon, squad, maxRange
 
     local targetUnits = aiBrain:GetUnitsAroundPoint(categories.ALLUNITS - categories.INSIGNIFICANTUNIT, position, maxRange, 'Enemy')
     local bestPriority
+    local retUnit
+    local targetShields = 0
     for _, v in atkPri do
-        local retUnit = false
-        local targetShields = 9999
         for num, unit in targetUnits do
             if not unit.Dead and EntityCategoryContains(v, unit) and platoon:CanAttackTarget(squad, unit) then
                 local unitPos = unit:GetPosition()
                 local numShields = aiBrain:GetNumUnitsAroundPoint(CategoriesShield, unitPos, 46, 'Enemy')
                 --RNGLOG('Satellite Distance of unit to platoon '..VDist2Sq(position[1], position[3], unitPos[1], unitPos[3]))
                 local unitDistance = VDist2Sq(position[1], position[3], unitPos[1], unitPos[3])
-                local priority =  PrioritizeTarget(unit, unitDistance)
+                local priority = PrioritizeTarget(unit, unitDistance)
                 if numShields == 0 then
                     if (not retUnit) or (not bestPriority or priority < bestPriority) then
                         retUnit = unit
@@ -521,9 +521,7 @@ function AIFindUndefendedBrainTargetInRangeRNG(aiBrain, platoon, squad, maxRange
                         if not bestPriority or priority < bestPriority then
                             retUnit = unit
                             bestPriority = priority
-                            if totalShieldHealth > 0 then
-                                targetShields = numShields
-                            end
+                            targetShields = (totalShieldHealth > 0) and numShields or 0
                         end
                     else
                         -- Fallback candidates incase we are dealing with a turtle that is fully shielded
@@ -562,7 +560,7 @@ function AIFindUndefendedBrainTargetInRangeRNG(aiBrain, platoon, squad, maxRange
         table.sort(fallbackShieldedTargets, function(a, b)
             return a.ShieldHealth < b.ShieldHealth  -- pick weakest shield
         end)
-    
+
         local fallback = fallbackShieldedTargets[1]
         if fallback then
             -- Optional: Double-check it's still alive and valid

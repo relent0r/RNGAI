@@ -777,8 +777,9 @@ IntelManager = Class {
             local playableArea = import('/mods/RNGAI/lua/FlowAI/framework/mapping/Mapping.lua').GetPlayableAreaRNG()
             if not playableArea then
                 maxDistance = math.max(ScenarioInfo.size[1],ScenarioInfo.size[2])
+            else
+                maxDistance = math.max(playableArea[3],playableArea[4])
             end
-            maxDistance = math.max(playableArea[3],playableArea[4])
             maxDistance = maxDistance * maxDistance
             local skipDistance = 8100
             local zoneSet = aiBrain.Zones.Land.zones
@@ -809,6 +810,7 @@ IntelManager = Class {
             
             for _, zoneType in zoneTypes do
                 for k, v in aiBrain.Zones[zoneType].zones do
+                    local validLabel = true
                     if v.BuilderManager.BaseType and v.BuilderManager.BaseType == 'MAIN' and v.BuilderManager.FactoryManager.LocationActive then
                         --LOG('Main Base label is '..tostring(v.label)..' for player '..tostring(aiBrain.Nickname))
                         continue
@@ -882,7 +884,7 @@ IntelManager = Class {
                                             if zoneType == 'Naval' then
                                                 local navalMultiplier = 1.0
 
-                                                if v.label then
+                                                if v.label and v.label > 0 then
                                                     local labelData = aiBrain.BrainIntel.NavalBaseLabels[v.label]
                                                     local labelMeta = NavUtils.GetLabelMetadata(v.label)
 
@@ -904,15 +906,16 @@ IntelManager = Class {
                                                     if labelMeta and labelMeta.Area and labelMeta.Area < 10 then
                                                         navalMultiplier = navalMultiplier * (labelMeta.Area / 10)
                                                     end
+                                                
                                                 else
-                                                    -- Label is nil - I should double check why
-                                                    navalMultiplier = 0.05
+                                                    validLabel = false
                                                 end
-
                                                 priorityScore = priorityScore * navalMultiplier
                                             end
+                                            if validLabel then
                                             --LOG("GraphEval: Zone=" .. repr(v.id) .. " Label=" .. repr(v.label) .. " Markers=" .. repr(markersInGraph) .. " DistPen=" .. repr(normalizedDistanceValue * weightageValues.distanceValue) .. " Prio=" .. repr(priorityScore))
-                                            table.insert(zonePriorityList, {ZoneID = v.id, Position = v.pos, Priority = priorityScore, Label = v.label, ResourceValue = v.resourcevalue, TeamValue = v.teamvalue, BestArmy = v.bestarmy, DistanceToBase = mainBaseDistance, ZoneType = zoneType, AmphibLabel = v.amphiblabel })
+                                                table.insert(zonePriorityList, {ZoneID = v.id, Position = v.pos, Priority = priorityScore, Label = v.label, ResourceValue = v.resourcevalue, TeamValue = v.teamvalue, BestArmy = v.bestarmy, DistanceToBase = mainBaseDistance, ZoneType = zoneType, AmphibLabel = v.amphiblabel })
+                                            end
                                         end
                                     end
                                 end
@@ -1700,7 +1703,6 @@ IntelManager = Class {
                         local selfIncome = (v.zoneincome and v.zoneincome.selfincome) or 0
                         local allyIncome = (v.zoneincome and v.zoneincome.allyincome) or 0
                         local effectiveIncome = selfIncome + (allyIncome * 0.25)
-                        local enemyIncome = (v.zoneincome and v.zoneincome.enemyincome) or 0
                         local airThreatPresence = (airSurfacePotentialThreat > 0) and 1.0 or 0.0
                         
                         local isEnemyZone = enemyIncome > 0 and effectiveIncome == 0
@@ -7297,8 +7299,101 @@ function InitialNavalAttackCheck(aiBrain)
     aiBrain.EnemyIntel.NavalStructureOpportunityByLabel = navalStructureOpportunityByLabel
 end
 
-function QueryExpansionTable(aiBrain, location, radius, movementLayer, threat, type)
+function QueryExpansionTable(aiBrain, location, radius, movementLayer, threat, queryType)
     -- Should be a multipurpose Expansion query that can provide units, acus a place to go
+
+    local function EvaluateExpansionPool(aiBrain, pool, location, radiusSq, mainBaseToCenterSq, queryType, isPathable, pathableWeight, options)
+        if table.empty(pool) then
+            return
+        end
+
+        local mainPos = aiBrain.BuilderManagers.MAIN.Position
+        local gameTime = GetGameTimeSeconds()
+        -- Gradual early-game caution when crossing non-pathable/water zones without early transport support
+        local transportReadiness = math.min(1.0, math.max(0.25, gameTime / 720))
+
+        for _, expansion in pool do
+            local expPos = expansion.Position
+            local distSq = VDist2Sq(location[1], location[3], expPos[1], expPos[3])
+            if distSq >= radiusSq then
+                continue
+            end
+
+            local zone = aiBrain.Zones.Land.zones[expansion.ZoneID]
+            local massCount = zone and zone.resourcevalue or 0
+            local teamVal = zone and zone.teamvalue or 0
+            if not zone or massCount <= 1 or teamVal <= 0.8 then
+                continue
+            end
+
+            local antiSurfaceThreat = zone.enemyantisurfacethreat or 0
+            if queryType == 'acu' then
+                if antiSurfaceThreat > 5 then
+                    continue
+                end
+                if GetNumUnitsAroundPoint(aiBrain, categories.MASSEXTRACTION, expPos, 30, 'Ally') >= (massCount / 2) then
+                    continue
+                end
+            end
+
+            local mainToExpSq = VDist2Sq(mainPos[1], mainPos[3], expPos[1], expPos[3])
+            if queryType ~= 'acu' and mainToExpSq >= (mainBaseToCenterSq + 900) then
+                continue
+            end
+
+            local distRatioSq = distSq / radiusSq
+            local proximityFactor = math.max(0.1, 1.0 - distRatioSq)
+
+            -- Non-pathable zones require stronger value/proximity early on when ACU lacks transport
+            local effectivePathWeight = pathableWeight
+            if not isPathable then
+                effectivePathWeight = pathableWeight * transportReadiness * (1.0 - (0.35 * distRatioSq))
+            end
+
+            local basePriority = expansion.Priority or 0
+            local controlScore = zone.staticcontrolscore or 0
+            local raidScore = zone.staticraidscore or 0
+            local aaScore = zone.staticaascore or 0
+            local airRisk = zone.airRisk or 0
+            local airToSurfaceRisk = zone.airToSurfaceRisk or 0
+            local landThreat = zone.enemylandthreat or 0
+
+            local score = (basePriority + (controlScore * 0.15) + (raidScore * 0.1)) * effectivePathWeight * (0.5 + proximityFactor)
+            
+            local massScale = math.min(1.25, massCount / 3)
+            local mainProximity = math.max(0.25, 1.0 - (mainToExpSq / math.max(1, radiusSq)))
+            score = (basePriority + (controlScore * 0.15) + (raidScore * 0.1)) * effectivePathWeight * massScale * (0.4 + (0.6 * mainProximity))
+
+            -- Derive lightweight tactical hints for the ACU / builder manager without mutating state here
+            local tacticalProfile = {
+                role = 'economy',
+                preferFirebase = (controlScore > 2.5 and (landThreat > 2 or antiSurfaceThreat > 2)),
+                preferRaid = (raidScore > controlScore and raidScore > 2.0 and landThreat < 4),
+                preferTml = (massCount >= 3 and airRisk < 3.0 and airToSurfaceRisk < 3.0 and landThreat < 6),
+                fastFactoryScale = (massCount >= 4 and landThreat < 4 and teamVal > 1.0),
+                requiresWaterCrossing = not isPathable,
+            }
+
+            if tacticalProfile.preferFirebase then
+                tacticalProfile.role = 'firebase'
+            elseif tacticalProfile.preferRaid then
+                tacticalProfile.role = 'raid'
+            elseif tacticalProfile.fastFactoryScale then
+                tacticalProfile.role = 'factoryHub'
+            elseif tacticalProfile.preferTml then
+                tacticalProfile.role = 'tacticalSupport'
+            end
+            --LOG('AcuMainDistCheck: tick=' .. tostring(GetGameTick()) .. ' army=' .. tostring(aiBrain:GetArmyIndex()) .. ' zone=' .. tostring(zone.id) .. ' mass=' .. tostring(massCount) .. ' locDistSq=' .. string.format('%.0f', distSq) .. ' mainDistSq=' .. string.format('%.0f', mainToExpSq) .. ' score=' .. string.format('%.3f', score))
+            RNGINSERT(options, {
+                Expansion = expansion,
+                Value = score,
+                Key = zone.id,
+                Distance = distSq,
+                IsPathable = isPathable,
+                TacticalProfile = tacticalProfile,
+            })
+        end
+    end
 
     local MainPos = aiBrain.BuilderManagers.MAIN.Position
     local label, reason = NavUtils.GetLabel('Land', location)
@@ -7308,96 +7403,63 @@ function QueryExpansionTable(aiBrain, location, radius, movementLayer, threat, t
     end
     local centerPoint = aiBrain.MapCenterPoint
     local im = GetIntelManager(aiBrain)
-    local mainBaseToCenter = VDist2Sq(MainPos[1], MainPos[3], centerPoint[1], centerPoint[3])
-    local bestExpansions = {}
     local options = {}
+    local radiusSq = radius * radius
+    local mainBaseToCenterSq = VDist2Sq(MainPos[1], MainPos[3], centerPoint[1], centerPoint[3])
     -- Note, the expansions zones are land only. Need to fix this to include amphib zone.
     if label then
-        if not table.empty(im.ZoneExpansions.Pathable) then
-            for _, expansion in im.ZoneExpansions.Pathable do
-                local expLabel, reason = NavUtils.GetLabel('Land', expansion.Position)
-                --LOG('Pre Distance check expansion has '..tostring(aiBrain.Zones.Land.zones[expansion.ZoneID].resourcevalue)..' mass points')
-                if expLabel == label then
-                    local expansionDistance = VDist2Sq(location[1], location[3], expansion.Position[1], expansion.Position[3])
-                    --LOG('Expansion distance is '..tostring(expansionDistance)..' max allowed distance is '..tostring(radius * radius))
-                    if expansionDistance < radius * radius then
-                        --LOG('Expansion Zone is within radius '..tostring(expansion.ZoneID))
-                        if type == 'acu' or VDist2Sq(MainPos[1], MainPos[3], expansion.Position[1], expansion.Position[3]) < (VDist2Sq(MainPos[1], MainPos[3], centerPoint[1], centerPoint[3]) + 900) then
-                            local zone = aiBrain.Zones.Land.zones[expansion.ZoneID]
-                            --LOG('Expansion has '..zone.resourcevalue..' mass points')
-                            --LOG('Expansion is '..expansion.ZoneID..' at '..tostring(repr(expansion.Position)))
-                            local extractorCount = zone.resourcevalue
-                            local teamValue = zone.teamvalue
-                            if extractorCount > 1 and teamValue > 0.8 then
-                                -- Lets ponder this a bit more, the acu is strong, but I don't want him to waste half his hp on civilian PD's
-                                if type == 'acu' and GetThreatAtPosition( aiBrain, expansion.Position, aiBrain.BrainIntel.IMAPConfig.Rings, true, 'AntiSurface') > 5 then
-                                    --LOG('Threat at location too high for easy building')
-                                    continue
-                                end
-                                if type == 'acu' and GetNumUnitsAroundPoint(aiBrain, categories.MASSEXTRACTION, expansion.Position, 30, 'Ally') >= (extractorCount / 2) then
-                                    --LOG('ACU Location has enough masspoints to indicate its already taken')
-                                    continue
-                                end
-                                RNGINSERT(options, {Expansion = expansion, Value = extractorCount * extractorCount, Key = zone.id, Distance = expansionDistance})
-                            end
-                        else
-                            --LOG('Expansion is beyond the center point')
-                            --LOG('Distance from main base to expansion '..VDist2Sq(MainPos[1], MainPos[3], expansion.Position[1], expansion.Position[3]))
-                            --LOG('Should be less than ')
-                            --LOG('Distance from main base to center point '..VDist2Sq(MainPos[1], MainPos[3], centerPoint[1], centerPoint[3]))
-                        end
-                    end
-                end
-            end
-        end
-        local optionCount = 0
-        
-        for k, withinRadius in options do
-            if mainBaseToCenter > VDist2Sq(withinRadius.Expansion.Position[1], withinRadius.Expansion.Position[3], centerPoint[1], centerPoint[3]) then
-                --LOG('Expansion has high mass value at location '..tostring(withinRadius.Expansion.Key)..' at position '..tostring(repr(withinRadius.Expansion.Position)))
-                RNGINSERT(bestExpansions, withinRadius)
-            end
-        end
+        EvaluateExpansionPool(aiBrain, im.ZoneExpansions.Pathable, location, radiusSq, mainBaseToCenterSq, queryType, true, 1.0, options)
+        EvaluateExpansionPool(aiBrain, im.ZoneExpansions.NonPathable, location, radiusSq, mainBaseToCenterSq, queryType, false, 0.6, options)
     else
         WARN('No Label in path node, either its not created yet or the marker analysis hasnt happened')
     end
     --LOG('We have '..RNGGETN(bestExpansions)..' expansions to pick from')
-    if not table.empty(bestExpansions) then
-        if type == 'acu' then
-            local bestOption = false
-            local secondBestOption = false
-            local bestValue = 9999999999
+    if not table.empty(options) then
+        if queryType == 'acu' then
+            local validOptions = {}
+
             for _, v in options do
-                if VDist2Sq(MainPos[1], MainPos[3], v.Expansion.Position[1], v.Expansion.Position[3]) > 10000 then
+                local expPos = v.Expansion.Position
+                local mainDistSq = VDist2Sq(MainPos[1], MainPos[3], expPos[1], expPos[3])
+                if mainDistSq > 10000 then
                     local alreadySecure = false
                     for k, b in aiBrain.BuilderManagers do
                         if b.ZoneID == v.Key and not table.empty(aiBrain.BuilderManagers[k].FactoryManager.FactoryList) then
-                           --LOG('Already a builder manager with factory present, set')
                             alreadySecure = true
                             break
                         end
                     end
-                    if alreadySecure then
-                       --LOG('Position already secured, ignore and move to next expansion')
-                        continue
-                    end
-                    local expansionValue = v.Distance * v.Distance / v.Value
-                    if expansionValue < bestValue then
-                        secondBestOption = bestOption
-                        bestOption = v
-                        bestValue = expansionValue
+                    if not alreadySecure then
+                        RNGINSERT(validOptions, v)
                     end
                 end
             end
-            if aiBrain.BrainIntel.AllyCount < 2 and secondBestOption and bestOption then
-                local acuOptions = { bestOption, secondBestOption }
-                --LOG('ACU is having a random expansion returned')
-                return acuOptions[Random(1,2)]
+
+            local validCount = RNGGETN(validOptions)
+            if validCount > 0 then
+                table.sort(validOptions, function(a, b) return (a.Value or 0) > (b.Value or 0) end)
+
+                local bestOption = validOptions[1]
+                local secondBestOption = validOptions[2]
+
+                if aiBrain.BrainIntel.AllyCount < 2 and secondBestOption and bestOption then
+                    local topCount = math.min(2, validCount)
+                    return validOptions[Random(1, topCount)]
+                end
+
+            local pickedZone = bestOption and bestOption.Key or false
+            local pickedMass = bestOption and bestOption.Expansion and bestOption.Expansion.ResourceValue or 0
+            local pickedScore = bestOption and bestOption.Value or 0
+            --LOG('AcuTeamPick: tick=' .. tostring(GetGameTick()) .. ' army=' .. tostring(aiBrain:GetArmyIndex()) .. ' zone=' .. tostring(pickedZone) .. ' mass=' .. tostring(pickedMass) .. ' score=' .. string.format('%.3f', pickedScore))
+           
+
+                return bestOption
             end
-            --LOG('ACU is having the best expansion returned')
-            return bestOption
         else
-            return bestExpansions[Random(1,RNGGETN(bestExpansions))] 
+            local optionCount = RNGGETN(options)
+            if optionCount > 0 then
+                return options[Random(1, optionCount)]
+            end
         end
     end
     return false
