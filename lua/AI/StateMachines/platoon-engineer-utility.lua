@@ -42,6 +42,9 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                 if not eng.BuilderManagerData.EngineerManager and aiBrain.BuilderManagers['FLOATING'].EngineerManager then
                    eng.BuilderManagerData.EngineerManager = aiBrain.BuilderManagers['FLOATING'].EngineerManager
                 end
+                if not self.LocationType then
+                    self.LocationType = eng.BuilderManagerData and eng.BuilderManagerData.EngineerManager and eng.BuilderManagerData.EngineerManager.LocationType
+                end
                 if eng:IsUnitState('Attached') then
                     if aiBrain:GetNumUnitsAroundPoint(categories.TRANSPORTFOCUS, eng:GetPosition(), 10, 'Ally') > 0 then
                         eng:DetachFrom()

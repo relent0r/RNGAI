@@ -60,7 +60,9 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
             self.TechEngineers[1] = {}
             self.TechEngineers[2] = {}
             self.TechEngineers[3] = {}
-            self.TotalIncomeConsumption = 0
+            self.TotalMassConsumption = 0
+            self.TotalEnergyConsumption = 0
+            self.TotalNonPowerEnergyConsumption = 0
 
             aiBrain.EngineerAssistCurrentBPAllocated = { Energy = 0, Mass = 0, None = 0 }
             local managedEngineers = aiBrain.EngineerAssistManagedEngineers or {}
@@ -110,18 +112,27 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                     elseif bp.CategoriesHash.TECH3 then
                         techLevel = 3
                     end
-                    local consumption = 0
-                    if eng.UnitBeingAssist and eng.UnitBeingAssist.Blueprint.Economy then
+                    local massConsumption = 0
+                    local energyConsumption = 0
+                    local nonPowerEnergyConsumption = 0
+                    if eng.UnitBeingAssist and eng.UnitBeingAssist.Blueprint and eng.UnitBeingAssist.Blueprint.Economy then
                         local assistBp = eng.UnitBeingAssist.Blueprint.Economy
+                        local econBp = eng.UnitBeingAssist.Blueprint
                         local buildTime = math.max(assistBp.BuildTime or 1, 1)
-                        consumption = br * (assistBp.BuildCostMass / buildTime)
+                        massConsumption = br * ((assistBp.BuildCostMass or 0) / buildTime)
+                        energyConsumption = br * ((assistBp.BuildCostEnergy or 0) / buildTime)
+                        if not (econBp.CategoriesHash and econBp.CategoriesHash.ENERGYPRODUCTION) then
+                            nonPowerEnergyConsumption = energyConsumption
+                        end
                     end
                     managedEngineers[eng.EntityId] = {
                         Engineer = eng,
                         Manager = self,
                         BuildPower = br,
                         TechLevel = techLevel,
-                        Consumption = consumption,
+                        MassConsumption = massConsumption,
+                        EnergyConsumption = energyConsumption,
+                        NonPowerEnergyConsumption = nonPowerEnergyConsumption
                     }
 
                     if bp.CategoriesHash.TECH1 then
@@ -142,7 +153,9 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
 
                     self.TotalBuildRate = self.TotalBuildRate + br
 
-                    self.TotalIncomeConsumption = self.TotalIncomeConsumption + consumption
+                    self.TotalMassConsumption = self.TotalMassConsumption + massConsumption
+                    self.TotalEnergyConsumption = self.TotalEnergyConsumption + energyConsumption
+                    self.TotalNonPowerEnergyConsumption = self.TotalNonPowerEnergyConsumption + nonPowerEnergyConsumption
 
                     eng.Active = true
                 end
@@ -151,14 +164,16 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
             local globalEngineerCount = 0
             local globalBuildPower = 0
             local globalBuildPowerByTech = { [1] = 0, [2] = 0, [3] = 0 }
-            local globalConsumption = 0
+            local globalMassConsumption = 0
+            local globalEnergyConsumption = 0
             for entityId, managedEngineer in managedEngineers do
                 local eng = managedEngineer.Engineer
                 if eng and not eng.Dead and not eng:BeenDestroyed()
                     and eng.PlatoonHandle == managedEngineer.Manager then
                     globalEngineerCount = globalEngineerCount + 1
                     globalBuildPower = globalBuildPower + managedEngineer.BuildPower
-                    globalConsumption = globalConsumption + managedEngineer.Consumption
+                    globalMassConsumption = globalMassConsumption + managedEngineer.MassConsumption
+                    globalEnergyConsumption = globalEnergyConsumption + managedEngineer.EnergyConsumption
                     if managedEngineer.TechLevel then
                         globalBuildPowerByTech[managedEngineer.TechLevel] =
                             globalBuildPowerByTech[managedEngineer.TechLevel] + managedEngineer.BuildPower
@@ -173,7 +188,8 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
             aiBrain.EngineerAssistManagerBuildPowerTech1 = globalBuildPowerByTech[1]
             aiBrain.EngineerAssistManagerBuildPowerTech2 = globalBuildPowerByTech[2]
             aiBrain.EngineerAssistManagerBuildPowerTech3 = globalBuildPowerByTech[3]
-            aiBrain.EngineerAssistManagerCurrentConsumption = globalConsumption
+            aiBrain.EngineerAssistMassManagerCurrentConsumption = globalMassConsumption
+            aiBrain.EngineerAssistEnergyManagerCurrentConsumption = globalEnergyConsumption
             --LOG('Updated roster')
             --LOG('TotalTechBuildRate[1] '..tostring(self.TotalTechBuildRate[1]))
             --LOG('TotalTechBuildRate[2] '..tostring(self.TotalTechBuildRate[2]))
@@ -344,6 +360,10 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
             local engineerRadiusSq = self.EngineerRadius * self.EngineerRadius
             local managerPosition = self.ManagerPosition
             local activeRequests = aiBrain.EngineerAssistManagerActiveRequests or {}
+            local eStoreRatio = aiBrain:GetEconomyStoredRatio('ENERGY') or 1
+            local mStoreRatio = aiBrain:GetEconomyStoredRatio('MASS') or 1
+            local eTrend = aiBrain:GetEconomyTrend('ENERGY') or 0
+            local isPowerStalling = eTrend < 0 and (eStoreRatio < 0.15 or (eStoreRatio < 0.50 and mStoreRatio > 0.70))
             if RNGGETN(activeRequests) == 0 then
                 activeRequests = {
                     {
@@ -357,16 +377,26 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                 }
             end
 
+            local hasEnergyAssistHeadroom = false
+            local checkEnergyHeadroom = isPowerStalling and (self.TotalNonPowerEnergyConsumption or 0) > 0
+
             local needsAssistDesc = false
             for _, request in activeRequests do
+                if checkEnergyHeadroom and not hasEnergyAssistHeadroom then
+                    local isEnergyFocus = request.FocusKey == 'EnergyRequired' or request.FocusKey == 'EnergyEarly'
+                    if isEnergyFocus and type(request.MaxAssistPower) == 'number' then
+                        local reqLimit = request.MaxAssistPower * self.BuildMultiplier
+                        local currentReqAlloc = allocatedByRequest[request.Source] or 0
+                        if currentReqAlloc < reqLimit then
+                            hasEnergyAssistHeadroom = true
+                        end
+                    end
+                end
                 for _, assistData in request.PriorityTable or {} do
                     if assistData.type ~= 'ShieldRepair' then
                         needsAssistDesc = true
                         break
                     end
-                end
-                if needsAssistDesc then
-                    break
                 end
             end
             local assistDesc
@@ -799,6 +829,39 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                 return false
             end
 
+            local function revokeNonPowerAssistForStall()
+                local fallbackAssignment
+                for _, assignment in self.AssistAssignments do
+                    if not assignment.Revoked and assignment.Unit and not IsDestroyed(assignment.Unit) then
+                        local unitBp = assignment.Unit.Blueprint
+                        local isEnergyProd = unitBp and unitBp.CategoriesHash and unitBp.CategoriesHash.ENERGYPRODUCTION
+                        if not isEnergyProd then
+                            if assignment.Type == 'Upgrade' then
+                                assignment.Revoked = true
+                                assignment.RevocationReason = 'power-stall-non-power-assist'
+                                allocatedByRequest[assignment.Source] = math.max(
+                                    0,
+                                    (allocatedByRequest[assignment.Source] or 0) - assignment.BuildPower
+                                )
+                                return true
+                            elseif not fallbackAssignment then
+                                fallbackAssignment = assignment
+                            end
+                        end
+                    end
+                end
+                if fallbackAssignment then
+                    fallbackAssignment.Revoked = true
+                    fallbackAssignment.RevocationReason = 'power-stall-non-power-assist'
+                    allocatedByRequest[fallbackAssignment.Source] = math.max(
+                        0,
+                        (allocatedByRequest[fallbackAssignment.Source] or 0) - fallbackAssignment.BuildPower
+                    )
+                    return true
+                end
+                return false
+            end
+
             local reallocationRequested = false
             local assignmentRevoked = false
             local activeRequestsBySource = aiBrain.EngineerAssistManagerActiveRequestsBySource or {}
@@ -815,6 +878,11 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                 end
             end
 
+            if not assignmentRevoked and hasEnergyAssistHeadroom then
+                if revokeNonPowerAssistForStall() then
+                    assignmentRevoked = true
+                end
+            end
             if not assignmentRevoked then
                 for requestIndex, request in activeRequests do
                     local requestTasks = tasksByRequest[request.Source] or {}
@@ -963,8 +1031,7 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
             --LOG('Tech is '..tostring(tech))
             if tech > 0 then
                 if aiBrain.EngineerAssistManagerFocusCategoryLookup == 'EnergyRequired' then
-                    --LOG('Attempt to reallocate engineer for power building')
-                    local higherTierAvailable
+                    local higherTierAvailable                 
                     local em = aiBrain.BuilderManagers[self.LocationType].EngineerManager
                     local techKey = 'T'..tech
                     if tech < 3 then
@@ -986,7 +1053,9 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                         local buildCat = {categories.ENERGYPRODUCTION}
                         
                         -- Hard Grounded: Using verified NumStructuresBeingBuilt and NumStructuresQueued from EngineerManager.lua
-                        if em:NumStructuresBeingBuilt(buildCat[1]) == 0 and em:NumStructuresQueued(techKey, buildCat) == 0 then
+                        local structuresBeingBuild = em:NumStructuresBeingBuilt(buildCat[1])
+                        local structuresQueued = em:NumStructuresQueued(techKey, buildCat)
+                        if structuresBeingBuild == 0 and structuresQueued == 0 then
                             local builderName = 'RNGAI '..techKey..' Power Engineer Negative Trend'
                             local builder = em:GetBuilder(builderName)
 
@@ -994,8 +1063,7 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                                 -- FAILURE LOG: This alerts you if you renamed the builder but forgot to update the reallocation state
                                 WARN('RNGAI: Engineer Assist Manager Reallocation failed - Builder not found: ' .. tostring(builderName))
                             else
-                                local maxInstances = builder.InstanceCount or 1
-                                
+                                local maxInstances = builder.InstanceCount or 1                                
                                 if builder:CheckInstanceCount() then
                                     --OG('Check instance count returned true for '..tostring(builderName))
                                     -- Source unit from TechEngineers
@@ -1108,13 +1176,87 @@ AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
                                     end
                                 end
                             end
+                        elseif structuresBeingBuild > 0 then
+                            local bpByRequest = aiBrain.EngineerAssistBPAllocatedByRequest or {}
+                            local activeReqBySource = aiBrain.EngineerAssistManagerActiveRequestsBySource or {}
+                            local energyReq = activeReqBySource['PowerEco']
+                            if not energyReq then
+                                for _, req in pairs(activeReqBySource) do
+                                    if req and (req.FocusKey == 'EnergyRequired' or req.FocusKey == 'EnergyEarly') then
+                                        energyReq = req
+                                        break
+                                    end
+                                end
+                            end
+
+                            local reqSource = (energyReq and energyReq.Source) or 'PowerEco'
+                            local rawCap = (energyReq and type(energyReq.MaxAssistPower) == 'number' and energyReq.MaxAssistPower) or 420
+                            local reqCap = rawCap * self.BuildMultiplier
+                            local curReqAlloc = bpByRequest[reqSource] or 0
+
+                            local eRatio = aiBrain:GetEconomyStoredRatio('ENERGY') or 1
+                            local eTrend = aiBrain:GetEconomyTrend('ENERGY') or 0
+
+                            if curReqAlloc < reqCap and (eTrend < 0 or eRatio < 0.75) then
+                                local selectedAssignment
+                                local selectedDistance
+                                local fallbackAssignment
+                                local fallbackDistance
+                                local managerPos = self.ManagerPosition
+
+                                for _, assignment in self.AssistAssignments do
+                                    if assignment and assignment.Manager == self and not assignment.Revoked then
+                                        local targetUnit = assignment.Unit
+                                        local isValidTarget = targetUnit and not IsDestroyed(targetUnit)
+                                        local unitBp = isValidTarget and targetUnit.Blueprint
+                                        local isEnergyProd = unitBp
+                                            and unitBp.CategoriesHash
+                                            and unitBp.CategoriesHash.ENERGYPRODUCTION
+                                        if isValidTarget and not isEnergyProd then
+                                            local eng = assignment.Engineer
+                                            if eng and not eng.Dead then
+                                                local engPos = eng:GetPosition()
+                                                local distSq = VDist2Sq(
+                                                    engPos[1],
+                                                    engPos[3],
+                                                    managerPos[1],
+                                                    managerPos[3]
+                                                )
+                                                if assignment.Type == 'Upgrade' then
+                                                    if not selectedDistance or distSq < selectedDistance then
+                                                        selectedAssignment = assignment
+                                                        selectedDistance = distSq
+                                                    end
+                                                elseif not fallbackDistance or distSq < fallbackDistance then
+                                                    fallbackAssignment = assignment
+                                                    fallbackDistance = distSq
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+
+                                local chosenAssignment = selectedAssignment or fallbackAssignment
+                                if chosenAssignment then
+                                    chosenAssignment.Revoked = true
+                                    chosenAssignment.RevocationReason = 'power-build-active-reallocate'
+                                    if aiBrain.EngineerAssistBPAllocatedByRequest then
+                                        aiBrain.EngineerAssistBPAllocatedByRequest[chosenAssignment.Source] = math.max(
+                                            0,
+                                            (aiBrain.EngineerAssistBPAllocatedByRequest[chosenAssignment.Source] or 0)
+                                                - (chosenAssignment.BuildPower or 0)
+                                        )
+                                    end
+                                    self.LastSeedTime = GetGameTimeSeconds()
+                                end
+                            end
                         end
                     end
                 else
                     local engineerCategory = ParseEntityCategory('TECH' .. tech)
                     local poolPlatoon = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
                     local localPoolCount = 0
-                    for _, unit in poolPlatoon do
+                    for _, unit in poolPlatoon:GetPlatoonUnits() do
                         if not unit.Dead and unit.BuilderManagerData and unit.BuilderManagerData.LocationType == self.LocationType then
                             localPoolCount = localPoolCount + 1
                         end

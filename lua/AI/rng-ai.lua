@@ -7776,7 +7776,7 @@ AIBrain = Class(RNGAIBrainClass) {
             local enemyThreat = (self.EnemyIntel and self.EnemyIntel.EnemyThreatCurrent) or {}
 
             local totalIncome = (self.cmanager and self.cmanager.income and self.cmanager.income.r and self.cmanager.income.r.m) or 0
-            local assistConsumption = self.EngineerAssistManagerCurrentConsumption or 0
+            local assistConsumption = self.EngineerAssistMassManagerCurrentConsumption or 0
             local engSpendData = (self.cmanager and self.cmanager.categoryspend and self.cmanager.categoryspend.eng) or {}
             local totalEngSpend = (engSpendData.T1 or 0) + (engSpendData.T2 or 0) + (engSpendData.T3 or 0) + (engSpendData.com or 0)
             local actualConstRatio = safeDiv(math.max(0, totalEngSpend - assistConsumption), math.max(1, totalIncome), 0)

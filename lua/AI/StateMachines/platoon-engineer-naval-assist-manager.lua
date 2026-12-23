@@ -66,7 +66,8 @@ AIPlatoonEngineerAssistManagerNavalBehavior = Class(AIPlatoonRNG) {
             self.TechEngineers[1] = {}
             self.TechEngineers[2] = {}
             self.TechEngineers[3] = {}
-            self.TotalIncomeConsumption = 0
+            self.TotalMassConsumption = 0
+            self.TotalEnergyConsumption = 0
 
             local platoonCount = 0
             local platUnits = self:GetPlatoonUnits()
@@ -76,6 +77,8 @@ AIPlatoonEngineerAssistManagerNavalBehavior = Class(AIPlatoonRNG) {
                 if eng and not eng.Dead and not eng:BeenDestroyed() then
                     local bp = eng.Blueprint
                     local br = bp.Economy.BuildRate * self.BuildMultiplier
+                    local massConsumption = 0
+                    local energyConsumption = 0
 
                     if bp.CategoriesHash.TECH1 then
                         if not self.SingleTechBuilderRate[1] then self.SingleTechBuilderRate[1] = br end
@@ -95,13 +98,15 @@ AIPlatoonEngineerAssistManagerNavalBehavior = Class(AIPlatoonRNG) {
 
                     self.TotalBuildRate = self.TotalBuildRate + br
 
-                    if eng.UnitBeingAssist and eng.UnitBeingAssist.Blueprint.Economy then
+                    if eng.UnitBeingAssist and eng.UnitBeingAssist.Blueprint and eng.UnitBeingAssist.Blueprint.Economy then
                         local assistBp = eng.UnitBeingAssist.Blueprint.Economy
-                        -- Mathematical trap guard: prevent division by zero on zero/missing BuildTime
                         local buildTime = math.max(assistBp.BuildTime or 1, 1)
-                        local density = assistBp.BuildCostMass / buildTime
-                        self.TotalIncomeConsumption = self.TotalIncomeConsumption + (br * density)
+                        massConsumption = br * ((assistBp.BuildCostMass or 0) / buildTime)
+                        energyConsumption = br * ((assistBp.BuildCostEnergy or 0) / buildTime)
                     end
+
+                    self.TotalMassConsumption = self.TotalMassConsumption + massConsumption
+                    self.TotalEnergyConsumption = self.TotalEnergyConsumption + energyConsumption
 
                     eng.Active = true
                     platoonCount = platoonCount + 1

@@ -2374,7 +2374,6 @@ StartBuildRNG = function(eng, unit)
             local aiBrain = eng.Brain
             local multiplier = aiBrain.EcoManager.EcoMultiplier
             if aiBrain.BuilderManagers[locationType].EngineerManager.StructuresBeingBuilt then
-                --LOG('StructuresBeingBuilt exist on engineer manager '..repr(aiBrain.BuilderManagers[locationType].EngineerManager.StructuresBeingBuilt))
                 local structuresBeingBuilt = aiBrain.BuilderManagers[locationType].EngineerManager.StructuresBeingBuilt
                 local queuedStructures = aiBrain.BuilderManagers[locationType].EngineerManager.QueuedStructures
                 local unitBp = unit.Blueprint
