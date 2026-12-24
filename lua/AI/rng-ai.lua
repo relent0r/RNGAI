@@ -2923,6 +2923,8 @@ AIBrain = Class(RNGAIBrainClass) {
                         totalEnergyRequired = totalEnergyRequired + cell.TotalEnergy
                     end
                 end
+                v.ReclaimData.TotalMass = totalMassRequired
+                v.ReclaimData.TotalEnergy = totalEnergyRequired
                 local maxEngineersRequired = math.max(math.ceil(totalMassRequired / 300), math.ceil(totalEnergyRequired / 700))
                 --LOG('Base Reclaim Check for '..tostring(k)..' Total mass required '..tostring(totalMassRequired)..' : Engineers Required '..tostring(maxEngineersRequired)..' current reclaim engineers '..tostring(currentReclaimPlatoonCount))
                 if totalMassRequired > 500 or totalEnergyRequired > 1500 then

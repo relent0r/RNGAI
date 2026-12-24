@@ -1458,6 +1458,53 @@ CanBuildOnCloseMass = function(aiBrain, engPos, distance)
     end
 end
 
+function IsPositionTMLSafe(aiBrain, targetPos, tmdInterceptRadius)
+    if not targetPos or not targetPos[1] or not targetPos[3] then
+        return true
+    end
+    local enemyTMLs = aiBrain.EnemyIntel and aiBrain.EnemyIntel.TML
+    if not enemyTMLs then
+        return true
+    end
+
+    local targetX = targetPos[1]
+    local targetZ = targetPos[3]
+    local threateningTMLCount = 0
+
+    for _, tmlData in enemyTMLs do
+        local isAlive = tmlData.object and not tmlData.object.Dead
+        local tmlPos = isAlive and tmlData.object:GetPosition() or tmlData.position
+        local tmlRange = tmlData.range or (isAlive and tmlData.object.Blueprint.Weapon[1].MaxRadius)
+        if isAlive and tmlPos and tmlPos[1] and tmlPos[3] and tmlRange then
+            local dx = tmlPos[1] - targetX
+            local dz = tmlPos[3] - targetZ
+            local distSq = dx * dx + dz * dz
+            if distSq <= (tmlRange * tmlRange) then
+                threateningTMLCount = threateningTMLCount + 1
+            end
+        end
+    end
+
+    if threateningTMLCount == 0 then
+        return true
+    end
+
+    local searchRadius = tmdInterceptRadius or 40
+    local tmdCategory = categories.STRUCTURE * categories.TECH2 * categories.ANTIMISSILE
+    local friendlyTMDs = aiBrain:GetUnitsAroundPoint(tmdCategory, targetPos, searchRadius, 'Ally')
+    local friendlyTMDCount = 0
+
+    if friendlyTMDs then
+        for _, unit in friendlyTMDs do
+            if unit and not unit.Dead then
+                friendlyTMDCount = friendlyTMDCount + 1
+            end
+        end
+    end
+    --LOG('IsPositionTMLSafe: TargetPos='..repr(targetPos)..' ThreateningTMLCount='..threateningTMLCount..' FriendlyTMDCount='..friendlyTMDCount)
+    return friendlyTMDCount >= threateningTMLCount
+end
+
 GetClosestBase = function(aiBrain, cdr, noFactoryManager)
     local closestBase
     local closestBaseDistance
@@ -1468,29 +1515,33 @@ GetClosestBase = function(aiBrain, cdr, noFactoryManager)
                 --RNGLOG('Base Name '..baseName)
                 --RNGLOG('Base Position '..repr(base.Position))
                 --RNGLOG('Base Distance '..VDist2Sq(cdr.Position[1], cdr.Position[3], base.Position[1], base.Position[3]))
-                if not noFactoryManager and not table.empty(base.FactoryManager.FactoryList) then
-                    --RNGLOG('Retreat Expansion number of factories '..RNGGETN(base.FactoryManager.FactoryList))
-                    local baseDistance = VDist3Sq(cdr.Position, base.Position)
-                    local homeDistance = VDist3Sq(cdr.CDRHome, base.Position)
-                    if homeDistance < distanceToHome and baseDistance > 1225 or (cdr.GunUpgradeRequired and not cdr.Caution) or (cdr.HighThreatUpgradeRequired and not cdr.Caution) or baseName == 'MAIN' then
-                        if not closestBaseDistance then
-                            closestBaseDistance = baseDistance
+                local basePos = base.Position
+                local safePos = baseName == 'MAIN' or IsPositionTMLSafe(aiBrain, basePos, 45)
+                if safePos then
+                    if not noFactoryManager and not table.empty(base.FactoryManager.FactoryList) then
+                        --RNGLOG('Retreat Expansion number of factories '..RNGGETN(base.FactoryManager.FactoryList))
+                        local baseDistance = VDist3Sq(cdr.Position, basePos)
+                        local homeDistance = VDist3Sq(cdr.CDRHome, basePos)
+                        if homeDistance < distanceToHome and baseDistance > 1225 or (cdr.GunUpgradeRequired and not cdr.Caution) or (cdr.HighThreatUpgradeRequired and not cdr.Caution) or baseName == 'MAIN' then
+                            if not closestBaseDistance then
+                                closestBaseDistance = baseDistance
+                            end
+                            if baseDistance <= closestBaseDistance then
+                                closestBase = baseName
+                                closestBaseDistance = baseDistance
+                            end
                         end
-                        if baseDistance <= closestBaseDistance then
-                            closestBase = baseName
-                            closestBaseDistance = baseDistance
-                        end
-                    end
-                elseif noFactoryManager then
-                    local baseDistance = VDist3Sq(cdr.Position, base.Position)
-                    local homeDistance = VDist3Sq(cdr.CDRHome, base.Position)
-                    if homeDistance < distanceToHome and not cdr.Caution or baseName == 'MAIN' then
-                        if not closestBaseDistance then
-                            closestBaseDistance = baseDistance
-                        end
-                        if baseDistance <= closestBaseDistance then
-                            closestBase = baseName
-                            closestBaseDistance = baseDistance
+                    elseif noFactoryManager then
+                        local baseDistance = VDist3Sq(cdr.Position, basePos)
+                        local homeDistance = VDist3Sq(cdr.CDRHome, basePos)
+                        if homeDistance < distanceToHome and not cdr.Caution or baseName == 'MAIN' then
+                            if not closestBaseDistance then
+                                closestBaseDistance = baseDistance
+                            end
+                            if baseDistance <= closestBaseDistance then
+                                closestBase = baseName
+                                closestBaseDistance = baseDistance
+                            end
                         end
                     end
                 end

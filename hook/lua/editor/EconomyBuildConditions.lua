@@ -350,9 +350,10 @@ function HighValueGateRNG(aiBrain)
     return true
 end
 
-function ZoneBasedFactoryToMassSupported(aiBrain, locationType, compareType, layer, requireBuilt, storageBuild, debug)
+function ZoneBasedFactoryToMassSupported(aiBrain, locationType, compareType, layer, requireBuilt, storageBuild)
     -- Use '<' to add factories (we are under-producing)
     -- Use '>' to remove factories (we are over-producing)
+    local debug = false
     local manager = aiBrain.BuilderManagers[locationType]
     if not manager or not manager.FactoryManager then
         WARN('*AI WARNING: No Factory Manager at location - ' .. tostring(locationType))
@@ -364,9 +365,24 @@ function ZoneBasedFactoryToMassSupported(aiBrain, locationType, compareType, lay
         ecoMultiplier = aiBrain.EcoManager.EcoMultiplier
     end
 
+    local massToFactoryValues = manager.BaseSettings.MassToFactoryValues or {}
+    local localReclaimMass = (manager.ReclaimData and manager.ReclaimData.TotalMass) or 0
+    local storageDrainKey = type(storageBuild) == 'string' and storageBuild or nil
+    local storageDrainRate = 0
+    if storageDrainKey then
+        storageDrainRate = (massToFactoryValues[storageDrainKey] or 4) * ecoMultiplier
+    end
+
     local spendableStorage = 0
-    if storageBuild then
-        spendableStorage = math.max(0, aiBrain:GetEconomyStored('MASS') - 250)
+    if storageDrainKey then
+        local runwaySeconds = 40
+        local engineerReserveMass = math.min(localReclaimMass * 0.15, 1500)
+        local usableReclaimMass = math.max(0, localReclaimMass - engineerReserveMass)
+        local requiredReclaim = storageDrainRate * runwaySeconds
+
+        if usableReclaimMass >= requiredReclaim then
+            spendableStorage = math.max(0, aiBrain:GetEconomyStored('MASS') - 250)
+        end
     end
 
     local baseLocation = manager.Position or aiBrain.BrainIntel.StartPos
@@ -408,7 +424,6 @@ function ZoneBasedFactoryToMassSupported(aiBrain, locationType, compareType, lay
     end
 
     if manager.FactoryManager.LocationActive then
-        local massToFactoryValues = manager.BaseSettings.MassToFactoryValues or {}
         local factoryDrain = {}
 
         -- 2. Compute local factory mass drain for the target layer
@@ -640,6 +655,29 @@ function ZoneBasedFactoryToMassSupported(aiBrain, locationType, compareType, lay
         if debug then
             LOG('Reclaim based builder for expansions')
             LOG('currentRatio: ' .. currentRatio .. ', targetRatio: ' .. targetRatio .. ', compareType: ' .. compareType)
+            
+            local localGravity = (manager.FactoryManager and manager.FactoryManager.EconomicGravity) or 0
+            local globalGravity = (aiBrain.BrainIntel and aiBrain.BrainIntel.GlobalEconomicGravity) or 0
+
+
+                LOG(string.format(
+                    'RNGLOG_FAC_AUDIT | Loc: %s | Layer: %s | Storage: %s | Spend: %.1f | RawInc: %.1f | AvailRes: %.1f | RecMass: %.0f | LocalGrav: %.1f | GlobalGrav: %.1f | CurRatio: %.3f | TgtRatio: %.3f',
+                    tostring(locationType),
+                    tostring(layer),
+                    tostring(storageBuild),
+                    massSpendTotal,
+                    rawIncome,
+                    availableResources,
+                    localReclaimMass,
+                    localGravity,
+                    globalGravity,
+                    currentRatio,
+                    targetRatio
+                ))
+
+            LOG('Current Land Factory count: ' .. aiBrain:GetCurrentUnits(categories.FACTORY * categories.LAND))
+            LOG('Current Air Factory count: ' .. aiBrain:GetCurrentUnits(categories.FACTORY * categories.AIR))
+
         end
 
         return CompareBody(currentRatio, targetRatio, compareType)
