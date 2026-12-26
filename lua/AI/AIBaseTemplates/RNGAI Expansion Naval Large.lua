@@ -29,9 +29,9 @@ BaseBuilderTemplate {
             Gate = 0,
         },
         EngineerCount = {
-            Tech1 = 5,
-            Tech2 = 3,
-            Tech3 = 2,
+            Tech1 = 12,
+            Tech2 = 8,
+            Tech3 = 6,
             SCU = 0,
         },
         MassToFactoryValues = {

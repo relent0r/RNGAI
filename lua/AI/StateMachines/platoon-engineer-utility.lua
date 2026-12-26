@@ -1086,7 +1086,7 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                 buildFunction = StateUtils.AIBuildBaseTemplateOrderedRNG
                 RNGINSERT(baseTmplList, RUtils.AIBuildBaseTemplateFromLocationRNG(baseTmpl, reference))
             elseif cons.ExperimentalBuild then
-                --LOG('Request to build experimental')
+                --LOG('Request to build experimental for '..aiBrain.Nickname)
                 local basePos = aiBrain.BuilderManagers[cons.LocationType].Position or aiBrain.BuilderManagers['MAIN'].Position
                 local engPos = eng:GetPosition()
                 relative = true
@@ -1366,7 +1366,7 @@ AIPlatoonEngineerBehavior = Class(AIPlatoonRNG) {
                         --LOG('HighValue Unit being built')
                         local highValueCount = RUtils.CheckHighValueUnitsBuilding(aiBrain, self.PlatoonData.Construction.LocationType)
                         if highValueCount > 1 then
-                            --LOG('highValueCount is 2 or more')
+                            --LOG('High Value Count is 2 or more for '..tostring(aiBrain.Nickname))
                             --LOG('We are going to abort '..repr(eng.EngineerBuildQueue[1]))
                             eng.UnitBeingBuilt = nil
                             self:LogDebug(string.format('High value item that we dont need, abort and remove item from build queue'))

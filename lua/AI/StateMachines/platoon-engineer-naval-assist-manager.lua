@@ -3,6 +3,8 @@ local RUtils = import('/mods/RNGAI/lua/AI/RNGUtilities.lua')
 
 local RNGINSERT = table.insert
 local RNGGETN = table.getn
+local EngineerAssistThreadRNG
+local EngineerAssistRemoveRNG
 
 AIPlatoonEngineerAssistManagerNavalBehavior = Class(AIPlatoonRNG) {
     PlatoonName = 'EngineerAssistManagerNavalBehavior',
@@ -153,7 +155,7 @@ AIPlatoonEngineerAssistManagerNavalBehavior = Class(AIPlatoonRNG) {
             -- LOCAL INTENT GAP CALCULATION
             ------------------------------------------------------------------
             local totalMassIncome = aiBrain:GetEconomyIncome('MASS') * 10
-            local globalNavalIntent = (aiBrain.ProductionIntent and aiBrain.ProductionIntent.Naval) or 0
+            local globalNavalIntent = (aiBrain.ProductionIntent and aiBrain.ProductionIntent.NavalAssistIntent) or 0
 
             -- Calculate total active naval build power across all bases
             local totalNavalBuildRate = 0

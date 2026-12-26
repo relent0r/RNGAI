@@ -5,6 +5,8 @@ local NavUtils = import('/lua/sim/NavUtils.lua')
 local RNGINSERT = table.insert
 local RNGGETN = table.getn
 local ShieldRepairPerShieldBuildPowerCap = 168
+local EngineerAssistThreadRNG
+local EngineerAssistRemoveRNG
 
 AIPlatoonEngineerAssistManagerBehavior = Class(AIPlatoonRNG) {
     PlatoonName = 'EngineerAssistManagerBehavior',

@@ -486,7 +486,7 @@ BuilderGroup {
         Priority = 870,
         BuilderConditions = {
             { UCBC, 'EngineerCapCheck', { 'LocationType', 'Tech1' } },
-            { UCBC, 'PoolLessAtLocation', {'LocationType', 1, categories.ENGINEER - categories.COMMAND }},
+            { UCBC, 'PoolLessAtLocation', {'LocationType', 2, categories.ENGINEER - categories.COMMAND }},
             { UCBC, 'UnitCapCheckLess', { .85 } },
         },
         BuilderType = 'All',
@@ -507,7 +507,7 @@ BuilderGroup {
         PlatoonTemplate = 'T2BuildEngineer',
         Priority = 871, -- low factory priority
         BuilderConditions = {
-            { UCBC, 'PoolLessAtLocation', {'LocationType', 1, categories.ENGINEER * (categories.TECH2 + categories.TECH3) - categories.COMMAND }},
+            { UCBC, 'PoolLessAtLocation', {'LocationType', 2, categories.ENGINEER * (categories.TECH2 + categories.TECH3) - categories.COMMAND }},
             { UCBC, 'EngineerCapCheck', { 'LocationType', 'Tech2' } },
             { UCBC, 'UnitCapCheckLess', { .85 } },
         },
@@ -526,11 +526,11 @@ BuilderGroup {
     },
     Builder {
         BuilderName = 'RNGAI Factory Engineer T3 Naval',
-        PlatoonTemplate = 'T2BuildEngineer',
+        PlatoonTemplate = 'T3BuildEngineer',
         Priority = 872, -- low factory priority
         BuilderConditions = {
-            { UCBC, 'PoolLessAtLocation', {'LocationType', 1, categories.ENGINEER * categories.TECH3 - categories.COMMAND }},
-            { UCBC, 'EngineerCapCheck', { 'LocationType', 'Tech2' } },
+            { UCBC, 'PoolLessAtLocation', {'LocationType', 2, categories.ENGINEER * categories.TECH3 - categories.COMMAND }},
+            { UCBC, 'EngineerCapCheck', { 'LocationType', 'Tech3' } },
             { UCBC, 'UnitCapCheckLess', { .85 } },
         },
         BuilderType = 'All',

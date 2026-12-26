@@ -1287,6 +1287,9 @@ AIPlatoonACUBehavior = Class(AIPlatoonRNG) {
                     --return
                 end
             end]]
+            if cdr.DistanceToHome and cdr.DistanceToHome > 32400 then
+                self:ChangeState(self.Retreating)
+            end
             coroutine.yield(5)
             self:LogDebug(string.format('End of loop and no state change, loop again'))
             self:ChangeState(self.DecideWhatToDo)

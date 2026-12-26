@@ -817,6 +817,12 @@ AIBrain = Class(RNGAIBrainClass) {
             Shield = 320,
             ShieldRepair = 440,
             MassStorage = 320,
+            NavalFactoryT1 = 360,
+            NavalFactoryT2 = 850,
+            NavalFactoryT3 = 2156,
+            NavalUpgrade = 850,
+            NavalDefense = 360,
+            NavalExperimental = 2156,
         }
         self.EngineerAssistCurrentBPAllocated = {
             Energy = 0,
@@ -8037,7 +8043,7 @@ AIBrain = Class(RNGAIBrainClass) {
                     desiredAir = minAllocation
                 end
             end
-
+            local assistNavalIntent = 0
             if hasNavalProduction then
                 local normalized = defaultNaval * productionAllocation
                 -- NAVAL_ECO_SIGNAL: Boost naval intent for accessible contested water/coastal needs, excluding Air and Spam roles.
@@ -8056,10 +8062,43 @@ AIBrain = Class(RNGAIBrainClass) {
                 local shift = navalGapShift + navalZoneShift
                 desiredNaval = math.max(minAllocation, math.min(normalized + (shift * maxShiftNavalRatio * currentBias.Naval * navalBiasMultiplier), maxShiftNavalRatio))
 
-                if ((myThreat.NavalNow or 0) + (myThreat.AllyNavalThreat or 0)) > ((enemyThreat.Naval or 0) * threatFactorThreshold) and projectedNavalRisk < cfg.dominanceRiskThreshold then
+                local zoneShiftFloor = 0.12
+                local zoneShiftBonusScale = 2.0
+                local maxThreatFactorCap = 2.2
+                local effectiveThreatFactor = threatFactorThreshold
+                if (navalZoneShift or 0) >= zoneShiftFloor then
+                    local shiftBonus = ((navalZoneShift or 0) - zoneShiftFloor) * zoneShiftBonusScale
+                    effectiveThreatFactor = math.min(maxThreatFactorCap, threatFactorThreshold + shiftBonus)
+                end
+                local anyNavalDemand = false
+                local demandBases = self.amanager and self.amanager.Demand and self.amanager.Demand.Bases
+                if demandBases then
+                    for _, baseDemand in pairs(demandBases) do
+                        local navalDemand = baseDemand.Naval
+                        if navalDemand then
+                            for _, tierTable in pairs(navalDemand) do
+                                if type(tierTable) == 'table' then
+                                    for _, count in pairs(tierTable) do
+                                        if count and count > 0 then
+                                            anyNavalDemand = true
+                                            break
+                                        end
+                                    end
+                                end
+                                if anyNavalDemand then break end
+                            end
+                        end
+                        if anyNavalDemand then break end
+                    end
+                end
+
+                local isDominant = ((myThreat.NavalNow or 0) + (myThreat.AllyNavalThreat or 0)) > ((enemyThreat.Naval or 0) * effectiveThreatFactor) and projectedNavalRisk < cfg.dominanceRiskThreshold
+                if not anyNavalDemand and isDominant then
                     excessAllocation = excessAllocation + math.max(0, desiredNaval - minAllocation)
                     desiredNaval = minAllocation
                 end
+                assistNavalIntent = desiredNaval
+                --LOG('ai name '..tostring(self.Nickname)..' anyNavalDemand '..tostring(anyNavalDemand)..' isDominant '..tostring(isDominant)..' myNaval '..tostring((myThreat.NavalNow or 0) + (myThreat.AllyNavalThreat or 0))..' enemyNaval '..tostring(enemyThreat.Naval or 0)..' effFactor '..tostring(effectiveThreatFactor)..' desiredNaval '..tostring(desiredNaval))
             end
 
             local newLand, newAir, newNaval = desiredLand, desiredAir, desiredNaval
@@ -8075,7 +8114,8 @@ AIBrain = Class(RNGAIBrainClass) {
             self.ProductionIntent = {
                 Land = newLand,
                 Air = newAir,
-                Naval = newNaval
+                Naval = newNaval,
+                NavalAssistIntent = assistNavalIntent
             }
 
             local hqOrder = {'Land', 'Air', 'Naval'}

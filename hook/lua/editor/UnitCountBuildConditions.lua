@@ -1386,17 +1386,30 @@ function EngineerAssistManagerNeedsEngineers(aiBrain, locationType, tier, minPoo
     --LOG('Required Build power for engineer manager '..tostring(aiBrain.EngineerAssistManagerBuildPowerRequired)..' current '..tostring(aiBrain.EngineerAssistManagerBuildPower))
     local requiredPower = aiBrain.EngineerAssistManagerBuildPowerRequired or 0
     local currentBuildPower = aiBrain.EngineerAssistManagerBuildPower or 0
+    local poolPlatoon = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
+    if not poolPlatoon then
+        return false
+    end
+    local tierCounts = engineerManager.EngineerTierCounts
+    if not tierCounts then 
+        return false
+    end
     if aiBrain.EconomyOverTimeCurrent.MassIncome > 1.0 and aiBrain.EngineerAssistManagerActive and requiredPower > currentBuildPower then
         if tier == 1 then
             local t2Power = aiBrain.EngineerAssistManagerBuildPowerTech2 or 0
             local t3Power = aiBrain.EngineerAssistManagerBuildPowerTech3 or 0
             local highTierPower = t2Power + t3Power
-            if requiredPower > 0 and highTierPower >= (requiredPower * 0.6) then
+            if requiredPower and requiredPower > 0 and highTierPower >= (requiredPower * 0.6) then
                 return false
             end
-            local poolPlatoon = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
             local numUnits = poolPlatoon:GetNumCategoryUnits(categories.ENGINEER * categories.MOBILE * (categories.TECH2 + categories.TECH3), engineerManager.Location, engineerManager.Radius)
-            if numUnits > minHigherTier then
+            if minHigherTier and numUnits > minHigherTier then
+                return false
+            end
+            local poolT1 = poolPlatoon:GetNumCategoryUnits(categories.ENGINEER * categories.MOBILE * categories.TECH1, engineerManager.Location, engineerManager.Radius)
+            local managerT1 = (tierCounts and tierCounts['TECH1']) or 0
+            local minPoolT1 = math.max(minPool or 2, math.floor(managerT1 * 0.15))
+            if poolT1 < minPoolT1 then
                 return false
             end
             return true
@@ -1405,16 +1418,18 @@ function EngineerAssistManagerNeedsEngineers(aiBrain, locationType, tier, minPoo
             if requiredPower > 0 and t3Power >= (requiredPower * 0.8) then
                 return false
             end
-            local poolPlatoon = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
             local numUnits = poolPlatoon:GetNumCategoryUnits(categories.ENGINEER * categories.MOBILE * categories.TECH2, engineerManager.Location, engineerManager.Radius)
-            if numUnits < minPool then
+            local managerT2 = (tierCounts and tierCounts['TECH2']) or 0
+            local minPoolT2 = math.max(minPool or 2, math.floor(managerT2 * 0.15))
+            if numUnits < minPoolT2 then
                 return false
             end
             return true
         elseif tier == 3 then
-            local poolPlatoon = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
             local numUnits = poolPlatoon:GetNumCategoryUnits(categories.ENGINEER * categories.MOBILE * categories.TECH3, engineerManager.Location, engineerManager.Radius)
-            if numUnits < minPool then
+            local managerT3 = (tierCounts and tierCounts['TECH3']) or 0
+            local minPoolT3 = math.max(minPool or 2, math.floor(managerT3 * 0.25))
+            if numUnits < minPoolT3 or (currentBuildPower and requiredPower and currentBuildPower >= requiredPower) then
                 return false
             end
             return true
@@ -1440,7 +1455,7 @@ function EngineerAssistManagerNavalNeedsEngineers(aiBrain, locationType, tier, m
     end
     --LOG('Managers are present for location '..locationType..' - checking naval assist manager requirements')
 
-    local globalNavalIntent = (aiBrain.ProductionIntent and aiBrain.ProductionIntent.Naval) or 0
+    local globalNavalIntent = (aiBrain.ProductionIntent and aiBrain.ProductionIntent.NavalAssistIntent) or 0
     if globalNavalIntent <= 0 then
         return false
     end

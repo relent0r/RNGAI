@@ -5768,6 +5768,8 @@ ZoneRenderDebugThread = function(self)
                         if v.FactoryManager and v.FactoryManager.LocationActive then
                             aiBrain.amanager.Demand.Bases[k].Naval.T3.missileship = 0
                             aiBrain.amanager.Demand.Bases[k].Naval.T3.nukesub = 0
+                            aiBrain.amanager.Demand.Bases[k].Naval.T2.cruiser = 0
+                            aiBrain.amanager.Demand.Bases[k].Naval.T3.carrier = 0
                         end
                     end
                 end
@@ -7452,7 +7454,8 @@ function QueryExpansionTable(aiBrain, location, radius, movementLayer, threat, q
             local pickedScore = bestOption and bestOption.Value or 0
             --LOG('AcuTeamPick: tick=' .. tostring(GetGameTick()) .. ' army=' .. tostring(aiBrain:GetArmyIndex()) .. ' zone=' .. tostring(pickedZone) .. ' mass=' .. tostring(pickedMass) .. ' score=' .. string.format('%.3f', pickedScore))
            
-
+                RNGLOG('QET_ACU_PICK: army=' .. tostring(aiBrain:GetArmyIndex()) .. ' tick=' .. tostring(GetGameTick()) .. ' allyCnt=' .. tostring(aiBrain.BrainIntel.AllyCount) .. ' validCnt=' .. tostring(validCount) .. ' zone=' .. tostring(bestOption.Key) .. ' val=' .. string.format('%.3f', bestOption.Value or 0))
+RNGLOG('QET_ACU_POS: army=' .. tostring(aiBrain:GetArmyIndex()) .. ' loc=' .. repr(location) .. ' expPos=' .. repr(bestOption.Expansion.Position) .. ' distSq=' .. string.format('%.1f', bestOption.Distance or 0) .. ' pathable=' .. tostring(bestOption.IsPathable))
                 return bestOption
             end
         else
